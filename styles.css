@@ -391,6 +391,7 @@ main {
 .field-icon .ico,
 .row-icon .ico { width: 21px; height: 21px; stroke-width: 2; }
 .tint-red { background: linear-gradient(145deg, #ff6b88, #e5003d); --glow: rgba(255, 40, 90, 0.8); }
+.tint-orange { background: linear-gradient(145deg, #ffc46b, #ff7f0a); --glow: rgba(255, 140, 20, 0.8); }
 .tint-violet { background: linear-gradient(145deg, #a48bff, #5b35f0); --glow: rgba(120, 80, 255, 0.8); }
 .tint-blue { background: linear-gradient(145deg, #5ad1ff, #0a6cff); --glow: rgba(10, 132, 255, 0.8); }
 .tint-green { background: linear-gradient(145deg, #5be38a, #1fa84a); --glow: rgba(48, 209, 88, 0.8); }
@@ -631,6 +632,7 @@ main {
 button.row:active,
 label.row:active { background: rgba(255, 255, 255, 0.06); }
 .row-title { flex: 1; min-width: 0; }
+.row-title small { display: block; margin-top: 1px; font-size: 13px; color: var(--text-2); }
 .row-value { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row .chev { width: 18px; height: 18px; color: var(--text-3); }
 .row-icon { width: 34px; height: 34px; border-radius: 10px; }

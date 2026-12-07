@@ -29,6 +29,10 @@
   const fmtDM = iso => fmt(iso, { day: 'numeric', month: 'short' });
   const fmtDMY = iso => fmt(iso, { day: 'numeric', month: 'short', year: 'numeric' });
   const fmtUK = iso => fmt(iso, { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const isWeekend = iso => {
+    const d = fromISO(iso).getDay();
+    return d === 0 || d === 6;
+  };
   const relDay = iso => {
     const t = todayISO();
     if (iso === t) return 'Today';
@@ -50,35 +54,54 @@
   };
   const whole = v => Math.max(0, Math.min(99999, Math.round(num(v))));
   const plural = (n, one, many = one + 's') => `${intFmt.format(n)} ${n === 1 ? one : many}`;
+  const shortRate = x => {
+    const p = x * 100;
+    return x > 0 && x < 1 && Math.abs(p - Math.round(p)) < 1e-9 ? `${Math.round(p)}p` : gbpRate.format(x);
+  };
 
+  /*
+   * Pay for one shift:
+   *   delivered parcels × delivery rate (weekday or weekend, fixed when saved)
+   * + collections × collection rate (covers the first parcel at each collection)
+   * + extra parcels × extra-parcel rate, where extras = parcels collected − collections
+   */
   function pay(e) {
     const r = e.rates;
+    const extras = Math.max(0, e.collected - e.collections);
     const deliveryPay = round2(e.delivered * r.delivery);
     const collectionPay = round2(e.collections * r.collection);
-    const collectedPay = round2(e.collected * r.collected);
-    return { deliveryPay, collectionPay, collectedPay, total: round2(deliveryPay + collectionPay + collectedPay) };
+    const extraPay = round2(extras * r.extraParcel);
+    return { extras, deliveryPay, collectionPay, extraPay, total: round2(deliveryPay + collectionPay + extraPay) };
   }
 
   function totals(list) {
-    const t = { days: list.length, delivered: 0, collections: 0, collected: 0, deliveryPay: 0, collectionPay: 0, collectedPay: 0, total: 0 };
+    const t = {
+      days: list.length, delivered: 0, deliveredWeekday: 0, deliveredWeekend: 0, collections: 0, collected: 0, extras: 0,
+      deliveryPay: 0, deliveryPayWeekday: 0, deliveryPayWeekend: 0, collectionPay: 0, extraPay: 0, total: 0,
+    };
     for (const e of list) {
       const p = pay(e);
+      const we = isWeekend(e.date);
       t.delivered += e.delivered;
+      t[we ? 'deliveredWeekend' : 'deliveredWeekday'] += e.delivered;
       t.collections += e.collections;
       t.collected += e.collected;
+      t.extras += p.extras;
       t.deliveryPay += p.deliveryPay;
+      t[we ? 'deliveryPayWeekend' : 'deliveryPayWeekday'] += p.deliveryPay;
       t.collectionPay += p.collectionPay;
-      t.collectedPay += p.collectedPay;
+      t.extraPay += p.extraPay;
       t.total += p.total;
     }
-    for (const k of ['deliveryPay', 'collectionPay', 'collectedPay', 'total']) t[k] = round2(t[k]);
+    for (const k of ['deliveryPay', 'deliveryPayWeekday', 'deliveryPayWeekend', 'collectionPay', 'extraPay', 'total']) t[k] = round2(t[k]);
     return t;
   }
 
   /* ================= State ================= */
+  const DEFAULT_RATES = { deliveryWeekday: 1.2, deliveryWeekend: 1.4, collection: 1.2, extraParcel: 0.05 };
   const blank = () => ({
-    version: 1,
-    rates: { delivery: 0, collection: 0, collected: 0 },
+    version: 2,
+    rates: { ...DEFAULT_RATES },
     settings: { name: '', driverId: '', periodStart: '' },
     entries: {},
   });
@@ -86,7 +109,7 @@
   function normalise(d) {
     const s = blank();
     if (!d || typeof d !== 'object') return s;
-    for (const k of Object.keys(s.rates)) s.rates[k] = num(d.rates?.[k]);
+    for (const k of Object.keys(s.rates)) if (d.rates && d.rates[k] !== undefined) s.rates[k] = num(d.rates[k]);
     for (const k of Object.keys(s.settings)) if (typeof d.settings?.[k] === 'string') s.settings[k] = d.settings[k];
     if (s.settings.periodStart && !isISO(s.settings.periodStart)) s.settings.periodStart = '';
     for (const [iso, e] of Object.entries(d.entries || {})) {
@@ -96,11 +119,23 @@
         delivered: whole(e.delivered),
         collections: whole(e.collections),
         collected: whole(e.collected),
-        rates: { delivery: num(e.rates?.delivery), collection: num(e.rates?.collection), collected: num(e.rates?.collected) },
+        rates:
+          e.rates && typeof e.rates === 'object'
+            ? { delivery: num(e.rates.delivery), collection: num(e.rates.collection), extraParcel: num(e.rates.extraParcel) }
+            : effectiveRates(iso, s.rates),
         savedAt: typeof e.savedAt === 'string' ? e.savedAt : null,
       };
     }
     return s;
+  }
+
+  // The rates that apply to a given date (weekend delivery rate on Saturdays and Sundays).
+  function effectiveRates(iso, rates = state.rates) {
+    return {
+      delivery: isWeekend(iso) ? rates.deliveryWeekend : rates.deliveryWeekday,
+      collection: rates.collection,
+      extraParcel: rates.extraParcel,
+    };
   }
 
   function load() {
@@ -125,7 +160,7 @@
 
   const sortedDates = () => Object.keys(state.entries).sort();
   const entriesIn = (from, to) => sortedDates().filter(d => d >= from && d <= to).map(d => state.entries[d]);
-  const ratesSet = () => state.rates.delivery > 0 || state.rates.collection > 0 || state.rates.collected > 0;
+  const ratesSet = () => Object.values(state.rates).some(v => v > 0);
 
   /* ================= UI helpers ================= */
   let toastTimer;
@@ -310,6 +345,10 @@
     $('#saveBtnLabel').textContent = e ? 'Update shift' : 'Save shift';
     $('#deleteBtn').hidden = !e;
     $('#ratesBanner').hidden = ratesSet();
+    const er = effectiveRates(logDate);
+    $('#hint-delivered').textContent = `Total drops · ${shortRate(er.delivery)} each (${isWeekend(logDate) ? 'weekend' : 'weekday'})`;
+    $('#hint-collections').textContent = `Collection stops · ${shortRate(er.collection)} each`;
+    $('#hint-collected').textContent = `All parcels picked up · extras ${shortRate(er.extraParcel)}`;
   };
 
   function setLogDate(iso) {
@@ -374,7 +413,7 @@
     state.entries[logDate] = {
       date: logDate,
       ...vals,
-      rates: { ...state.rates },
+      rates: effectiveRates(logDate),
       savedAt: new Date().toISOString(),
     };
     if (!persist()) return;
@@ -417,13 +456,13 @@
     $('#earnEyebrow').textContent = (updated ? 'Updated · ' : '') + fmtLong(e.date);
     $('#earnHeading').textContent = e.date === todayISO() ? 'You made today' : 'You made';
     $('#earnRows').innerHTML = [
-      ['Deliveries', e.delivered, 'parcel', r.delivery, p.deliveryPay],
-      ['Collections', e.collections, 'collection', r.collection, p.collectionPay],
-      ['Parcels collected', e.collected, 'parcel', r.collected, p.collectedPay],
+      [isWeekend(e.date) ? 'Deliveries · weekend' : 'Deliveries · weekday', `${plural(e.delivered, 'parcel')} × ${gbpRate.format(r.delivery)}`, p.deliveryPay],
+      ['Collections', `${plural(e.collections, 'collection')} × ${gbpRate.format(r.collection)}`, p.collectionPay],
+      ['Extra parcels', `${plural(p.extras, 'extra')} (${intFmt.format(e.collected)} collected) × ${shortRate(r.extraParcel)}`, p.extraPay],
     ]
       .map(
-        ([label, n, unit, rate, amt]) =>
-          `<div class="bd-row"><span class="bd-label">${label}</span><span class="bd-calc">${plural(n, unit)} × ${gbpRate.format(rate)}</span><b class="bd-amt">${money(amt)}</b></div>`
+        ([label, calc, amt]) =>
+          `<div class="bd-row"><span class="bd-label">${label}</span><span class="bd-calc">${calc}</span><b class="bd-amt">${money(amt)}</b></div>`
       )
       .join('');
     $('#earnHint').hidden = ratesSet();
@@ -676,9 +715,10 @@
     const t = totals(list);
     $('#expTotal').textContent = money(t.total);
     $('#expRows').innerHTML = [
-      ['Deliveries', intFmt.format(t.delivered), t.deliveryPay],
+      ['Weekday deliveries', intFmt.format(t.deliveredWeekday), t.deliveryPayWeekday],
+      ['Weekend deliveries', intFmt.format(t.deliveredWeekend), t.deliveryPayWeekend],
       ['Collections', intFmt.format(t.collections), t.collectionPay],
-      ['Parcels collected', intFmt.format(t.collected), t.collectedPay],
+      ['Extra parcels', intFmt.format(t.extras), t.extraPay],
     ]
       .map(([k, n, v]) => `<div class="sum-row"><span class="k">${k}</span><span class="n">${n}</span><span class="v">${money(v)}</span></div>`)
       .join('');
@@ -716,10 +756,11 @@
     const who = [state.settings.name.trim(), state.settings.driverId.trim() && `ID ${state.settings.driverId.trim()}`].filter(Boolean).join('  ·  ');
     const sub = `${who ? who + '  ·  ' : ''}Period ${fmtUK(from)} – ${fmtUK(to)}  ·  Generated ${fmtUK(todayISO())}`;
 
-    /* ----- Sheet 1: Daily Log ----- */
-    const head = ['Date', 'Day', 'Parcels delivered', 'Rate', 'Delivery pay', 'Collections', 'Rate', 'Collection pay', 'Parcels collected', 'Rate', 'Collected pay', 'Day total'];
+    /* ----- Sheet 1: Daily Log (A–M) ----- */
+    const head = ['Date', 'Day', 'Parcels delivered', 'Rate', 'Delivery pay', 'Collections', 'Rate', 'Collection pay', 'Parcels collected', 'Extra parcels', 'Rate', 'Extra parcel pay', 'Day total'];
+    const NC = head.length;
     const rows = [];
-    rows.push({ h: 32, cells: [{ v: 'DPD Earnings Report', s: 'title' }, ...Array(11).fill({ s: 'title' })] });
+    rows.push({ h: 32, cells: [{ v: 'DPD Earnings Report', s: 'title' }, ...Array(NC - 1).fill({ s: 'title' })] });
     rows.push({ h: 22, cells: [{ v: sub, s: 'subtitle' }] });
     rows.push({ h: 8, cells: [] });
     rows.push({ h: 34, cells: head.map(v => ({ v, s: 'header' })) });
@@ -739,9 +780,10 @@
           { v: e.rates.collection, s: 'rate' },
           { f: `ROUND(F${r}*G${r},2)`, v: p.collectionPay, s: 'money' },
           { v: e.collected, s: 'int' },
-          { v: e.rates.collected, s: 'rate' },
-          { f: `ROUND(I${r}*J${r},2)`, v: p.collectedPay, s: 'money' },
-          { f: `E${r}+H${r}+K${r}`, v: p.total, s: 'moneyBold' },
+          { f: `MAX(0,I${r}-F${r})`, v: p.extras, s: 'int' },
+          { v: e.rates.extraParcel, s: 'rate' },
+          { f: `ROUND(J${r}*K${r},2)`, v: p.extraPay, s: 'money' },
+          { f: `E${r}+H${r}+L${r}`, v: p.total, s: 'moneyBold' },
         ],
       });
     });
@@ -759,10 +801,17 @@
         { s: 'totBlank' },
         sum('H', T.collectionPay, 'totMoney'),
         sum('I', T.collected, 'totInt'),
+        sum('J', T.extras, 'totInt'),
         { s: 'totBlank' },
-        sum('K', T.collectedPay, 'totMoney'),
-        sum('L', T.total, 'totMoney'),
+        sum('L', T.extraPay, 'totMoney'),
+        sum('M', T.total, 'totMoney'),
       ],
+    });
+    rows.push({ h: 8, cells: [] });
+    const noteRow = rows.length + 1;
+    rows.push({
+      h: 20,
+      cells: [{ v: 'Saturday and Sunday deliveries use the weekend rate. Each collection’s rate covers its first parcel; extra parcels = parcels collected − collections.', s: 'subtitle' }],
     });
 
     /* ----- Sheet 2: Summary ----- */
@@ -773,13 +822,16 @@
     const kv = (k, v, s = 'value') => srows.push({ h: 20, cells: [{ v: k, s: 'label' }, { v, s }] });
     kv('Period', `${fmtUK(from)} – ${fmtUK(to)}`);
     kv('Shifts worked', T.days, 'valueInt');
-    kv('Parcels delivered', T.delivered, 'valueInt');
+    kv('Parcels delivered (weekday)', T.deliveredWeekday, 'valueInt');
+    kv('Parcels delivered (weekend)', T.deliveredWeekend, 'valueInt');
     kv('Collections completed', T.collections, 'valueInt');
     kv('Parcels collected', T.collected, 'valueInt');
+    kv('Extra parcels', T.extras, 'valueInt');
     srows.push({ h: 8, cells: [] });
-    kv('Delivery pay', T.deliveryPay, 'valueMoney');
+    kv('Weekday delivery pay', T.deliveryPayWeekday, 'valueMoney');
+    kv('Weekend delivery pay', T.deliveryPayWeekend, 'valueMoney');
     kv('Collection pay', T.collectionPay, 'valueMoney');
-    kv('Collected parcel pay', T.collectedPay, 'valueMoney');
+    kv('Extra parcel pay', T.extraPay, 'valueMoney');
     srows.push({ h: 26, cells: [{ v: 'Total earnings', s: 'bigLabel' }, { v: T.total, s: 'bigMoney' }] });
     srows.push({ h: 14, cells: [] });
     srows.push({ h: 34, cells: ['Week commencing', 'Shifts', 'Delivered', 'Collections', 'Collected', 'Earnings'].map(v => ({ v, s: 'header' })) });
@@ -820,8 +872,16 @@
 
     return X.build(
       [
-        { name: 'Daily Log', cols: [12, 7, 11, 9, 12, 12, 9, 13, 11, 9, 13, 13], rows, merges: ['A1:L1', 'A2:L2'], freeze: 4, landscape: true, printTitles: '$4:$4' },
-        { name: 'Summary', cols: [24, 14, 12, 12, 12, 14], rows: srows, merges: ['A1:F1', 'A2:F2'] },
+        {
+          name: 'Daily Log',
+          cols: [12, 7, 11, 8, 12, 12, 8, 12, 11, 10, 8, 13, 13],
+          rows,
+          merges: ['A1:M1', 'A2:M2', `A${noteRow}:M${noteRow}`],
+          freeze: 4,
+          landscape: true,
+          printTitles: '$4:$4',
+        },
+        { name: 'Summary', cols: [28, 14, 12, 12, 12, 14], rows: srows, merges: ['A1:F1', 'A2:F2'] },
       ],
       { title: `DPD Earnings ${fmtUK(from)} – ${fmtUK(to)}`, author: state.settings.name.trim() || 'DPD Log' }
     );
@@ -847,7 +907,7 @@
   $('#downloadXlsx').addEventListener('click', () => exportRange(range.from, range.to, 'download'));
 
   /* ================= SETTINGS ================= */
-  const RATE_KEYS = ['delivery', 'collection', 'collected'];
+  const RATE_KEYS = ['deliveryWeekday', 'deliveryWeekend', 'collection', 'extraParcel'];
   const rateText = r => {
     if (!r) return '';
     const s = String(+r.toFixed(3));

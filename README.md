@@ -9,7 +9,11 @@ A personal iPhone web app for logging DPD shifts, seeing what each day earned, a
 - **Export**: pick a date range (defaults to 4 weeks; choosing a From date sets To = 27 days later) or use a shortcut, then **Share Excel file** to send it by email, WhatsApp, Files, etc. The `.xlsx` has a *Daily Log* sheet (with live formulas and totals) and a *Summary* sheet (weekly breakdown).
 - **Settings**: your three pay rates, an optional pay-period start date (adds “This/Last pay period” export shortcuts), name/driver ID for the report, and backup/restore.
 
-Earnings = delivered × delivery rate + collections × collection rate + parcels collected × collected-parcel rate.
+Earnings = parcels delivered × delivery rate (weekday £1.20, weekend £1.40)
++ collections × £1.20 (covers the first parcel at each collection)
++ extra parcels × 5p, where extra parcels = parcels collected − collections.
+
+These are the default rates; change them in Settings if they ever change.
 Each shift stores the rates it was saved with, so changing rates later doesn't rewrite past pay.
 
 ## Install on iPhone
