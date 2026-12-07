@@ -53,6 +53,9 @@
     return Number.isFinite(n) && n >= 0 ? n : 0;
   };
   const whole = v => Math.max(0, Math.min(99999, Math.round(num(v))));
+  // Route numbers are stored without a "Route" prefix, upper-cased: "route 12b" -> "12B"
+  const cleanRoute = v => String(v ?? '').replace(/^\s*route\s*/i, '').trim().toUpperCase().slice(0, 16);
+  const escHTML = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const plural = (n, one, many = one + 's') => `${intFmt.format(n)} ${n === 1 ? one : many}`;
   const shortRate = x => {
     const p = x * 100;
@@ -102,7 +105,7 @@
   const blank = () => ({
     version: 2,
     rates: { ...DEFAULT_RATES },
-    settings: { name: '', driverId: '', periodStart: '' },
+    settings: { name: '', driverId: '', periodStart: '', lastRoute: '', routes: [] },
     entries: {},
   });
 
@@ -112,6 +115,8 @@
     for (const k of Object.keys(s.rates)) if (d.rates && d.rates[k] !== undefined) s.rates[k] = num(d.rates[k]);
     for (const k of Object.keys(s.settings)) if (typeof d.settings?.[k] === 'string') s.settings[k] = d.settings[k];
     if (s.settings.periodStart && !isISO(s.settings.periodStart)) s.settings.periodStart = '';
+    if (Array.isArray(d.settings?.routes)) s.settings.routes = [...new Set(d.settings.routes.map(cleanRoute).filter(Boolean))].slice(0, 40);
+    s.settings.lastRoute = cleanRoute(s.settings.lastRoute);
     for (const [iso, e] of Object.entries(d.entries || {})) {
       if (!isISO(iso) || !e || typeof e !== 'object') continue;
       s.entries[iso] = {
@@ -119,6 +124,7 @@
         delivered: whole(e.delivered),
         collections: whole(e.collections),
         collected: whole(e.collected),
+        route: cleanRoute(e.route),
         rates:
           e.rates && typeof e.rates === 'object'
             ? { delivery: num(e.rates.delivery), collection: num(e.rates.collection), extraParcel: num(e.rates.extraParcel) }
@@ -325,10 +331,33 @@
   /* ================= LOG ================= */
   const FIELDS = ['delivered', 'collections', 'collected'];
   let logDate = defaultShiftDate();
+  let logRoute = '';
+
+  // New shifts start on the last route used (or the only saved route).
+  function defaultRoute() {
+    const { routes, lastRoute } = state.settings;
+    if (lastRoute && routes.includes(lastRoute)) return lastRoute;
+    return routes.length === 1 ? routes[0] : '';
+  }
+
+  function renderRouteChips() {
+    const routes = state.settings.routes.slice();
+    if (logRoute && !routes.includes(logRoute)) routes.unshift(logRoute); // a shift on a since-removed route
+    const box = $('#routeChips');
+    box.innerHTML =
+      routes
+        .map(r => `<button class="rchip${r === logRoute ? ' active' : ''}" data-route="${escHTML(r)}" aria-pressed="${r === logRoute}">${escHTML(r)}</button>`)
+        .join('') +
+      `<button class="rchip add${routes.length ? '' : ' wide'}" data-add-route aria-label="Add a route"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>${routes.length ? '' : '<span>Add route</span>'}</button>`;
+    $('#routeCard').classList.remove('need');
+    const active = box.querySelector('.active');
+    if (active && active.offsetLeft + active.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = active.offsetLeft - 8;
+  }
 
   function loadLogInputs() {
     const e = state.entries[logDate];
     for (const f of FIELDS) $(`#in-${f}`).value = e ? String(e[f]) : '';
+    logRoute = e ? e.route : defaultRoute();
   }
 
   render.log = function renderLog() {
@@ -349,6 +378,8 @@
     $('#hint-delivered').textContent = `Total drops · ${shortRate(er.delivery)} each (${isWeekend(logDate) ? 'weekend' : 'weekday'})`;
     $('#hint-collections').textContent = `Collection stops · ${shortRate(er.collection)} each`;
     $('#hint-collected').textContent = `All parcels picked up · extras ${shortRate(er.extraParcel)}`;
+    if (!e && (!logRoute || !state.settings.routes.includes(logRoute))) logRoute = defaultRoute();
+    renderRouteChips();
   };
 
   function setLogDate(iso) {
@@ -409,10 +440,19 @@
       toast('Enter your numbers first');
       return;
     }
+    if (state.settings.routes.length && !logRoute) {
+      const card = $('#routeCard');
+      card.classList.add('need');
+      shake(card);
+      toast('Pick your route first');
+      return;
+    }
     const existed = !!state.entries[logDate];
+    if (logRoute) state.settings.lastRoute = logRoute;
     state.entries[logDate] = {
       date: logDate,
       ...vals,
+      route: logRoute,
       rates: effectiveRates(logDate),
       savedAt: new Date().toISOString(),
     };
@@ -423,6 +463,22 @@
     showEarnings(state.entries[logDate], existed);
   }
   $('#saveBtn').addEventListener('click', saveShift);
+
+  $('#routeChips').addEventListener('click', async e => {
+    const chip = e.target.closest('[data-route]');
+    if (chip) {
+      logRoute = chip.dataset.route;
+      renderRouteChips();
+      return;
+    }
+    if (!e.target.closest('[data-add-route]')) return;
+    const typed = await promptSheet({ title: 'Add a route', message: 'Type the route number. It’ll be saved for next time.', placeholder: 'e.g. 101' });
+    if (typed === null) return;
+    const route = addRoute(typed);
+    if (!route) return;
+    logRoute = route;
+    renderRouteChips();
+  });
 
   $('#deleteBtn').addEventListener('click', async () => {
     if (!state.entries[logDate]) return;
@@ -453,7 +509,7 @@
   function showEarnings(e, updated) {
     const p = pay(e);
     const r = e.rates;
-    $('#earnEyebrow').textContent = (updated ? 'Updated · ' : '') + fmtLong(e.date);
+    $('#earnEyebrow').textContent = (updated ? 'Updated · ' : '') + fmtLong(e.date) + (e.route ? ` · Route ${e.route}` : '');
     $('#earnHeading').textContent = e.date === todayISO() ? 'You made today' : 'You made';
     $('#earnRows').innerHTML = [
       [isWeekend(e.date) ? 'Deliveries · weekend' : 'Deliveries · weekday', `${plural(e.delivered, 'parcel')} × ${gbpRate.format(r.delivery)}`, p.deliveryPay],
@@ -583,7 +639,7 @@
       const half = 80;
       const left = Math.min(Math.max(cx, half), W - half);
       tip = e
-        ? `<div class="tip" style="left:${left}px"><span class="muted-line">${fmtShort(chartSel)}</span><b>${money(pay(e).total)}</b>${intFmt.format(e.delivered)} delivered<br>${plural(e.collections, 'collection')} · ${intFmt.format(e.collected)} collected</div>`
+        ? `<div class="tip" style="left:${left}px"><span class="muted-line">${fmtShort(chartSel)}${e.route ? ` · Route ${escHTML(e.route)}` : ''}</span><b>${money(pay(e).total)}</b>${intFmt.format(e.delivered)} delivered<br>${plural(e.collections, 'collection')} · ${intFmt.format(e.collected)} collected</div>`
         : `<div class="tip" style="left:${left}px"><span class="muted-line">${fmtShort(chartSel)}</span><b>No shift</b>Nothing logged</div>`;
     }
     wrap.innerHTML = s + tip;
@@ -653,7 +709,7 @@
       html += list
         .map(e => {
           const p = pay(e);
-          return `<button class="row shift-row" data-date="${e.date}"><div class="row-main"><div class="row-title">${fmtShort(e.date)}</div><div class="row-sub">${intFmt.format(e.delivered)} delivered · ${intFmt.format(e.collections)} coll. · ${intFmt.format(e.collected)} collected</div></div><span class="amt">${money(p.total)}</span><svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
+          return `<button class="row shift-row" data-date="${e.date}"><div class="row-main"><div class="row-title">${fmtShort(e.date)}${e.route ? `<span class="route-tag">Route ${escHTML(e.route)}</span>` : ''}</div><div class="row-sub">${intFmt.format(e.delivered)} delivered · ${intFmt.format(e.collections)} coll. · ${intFmt.format(e.collected)} collected</div></div><span class="amt">${money(p.total)}</span><svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
         })
         .join('');
       html += '</div></div>';
@@ -694,6 +750,9 @@
   }
 
   render.export = function renderExport() {
+    const drv = state.settings.driverId.trim();
+    $('#expEyebrow').textContent = drv ? `Driver ${drv} · Send to DPD` : 'Send to DPD';
+    $('#expDriverNote').hidden = !!drv;
     if (!range) range = presets()[0][1];
     const ps = presets();
     $('#expChips').innerHTML = ps
@@ -753,60 +812,63 @@
     const X = window.XLSXLite;
     const list = entriesIn(from, to);
     const T = totals(list);
-    const who = [state.settings.name.trim(), state.settings.driverId.trim() && `ID ${state.settings.driverId.trim()}`].filter(Boolean).join('  ·  ');
+    const who = [state.settings.name.trim(), state.settings.driverId.trim() && `Driver ${state.settings.driverId.trim()}`].filter(Boolean).join('  ·  ');
     const sub = `${who ? who + '  ·  ' : ''}Period ${fmtUK(from)} – ${fmtUK(to)}  ·  Generated ${fmtUK(todayISO())}`;
 
-    /* ----- Sheet 1: Daily Log (A–M) ----- */
-    const head = ['Date', 'Day', 'Parcels delivered', 'Rate', 'Delivery pay', 'Collections', 'Rate', 'Collection pay', 'Parcels collected', 'Extra parcels', 'Rate', 'Extra parcel pay', 'Day total'];
-    const NC = head.length;
+    /* ----- Sheet 1: Daily Log ----- */
+    const COLS = [
+      ['date', 'Date', 12], ['day', 'Day', 7], ['route', 'Route', 9],
+      ['delivered', 'Parcels delivered', 11], ['dRate', 'Rate', 8], ['dPay', 'Delivery pay', 12],
+      ['coll', 'Collections', 12], ['cRate', 'Rate', 8], ['cPay', 'Collection pay', 12],
+      ['collected', 'Parcels collected', 11], ['extras', 'Extra parcels', 10], ['xRate', 'Rate', 8], ['xPay', 'Extra parcel pay', 13],
+      ['total', 'Day total', 13],
+    ];
+    const NC = COLS.length;
+    const L = Object.fromEntries(COLS.map(([k], i) => [k, X.colName(i)]));
+    const lastCol = X.colName(NC - 1);
+    const routeCell = r => (/^[1-9]\d{0,14}$/.test(r) ? Number(r) : r); // plain numbers as numbers, anything else as text
     const rows = [];
     rows.push({ h: 32, cells: [{ v: 'DPD Earnings Report', s: 'title' }, ...Array(NC - 1).fill({ s: 'title' })] });
     rows.push({ h: 22, cells: [{ v: sub, s: 'subtitle' }] });
     rows.push({ h: 8, cells: [] });
-    rows.push({ h: 34, cells: head.map(v => ({ v, s: 'header' })) });
+    rows.push({ h: 34, cells: COLS.map(([, v]) => ({ v, s: 'header' })) });
     const first = 5;
     list.forEach((e, i) => {
       const r = first + i;
       const p = pay(e);
-      rows.push({
-        h: 19,
-        cells: [
-          { v: X.serial(e.date), s: 'date' },
-          { v: fmt(e.date, { weekday: 'short' }), s: 'text' },
-          { v: e.delivered, s: 'int' },
-          { v: e.rates.delivery, s: 'rate' },
-          { f: `ROUND(C${r}*D${r},2)`, v: p.deliveryPay, s: 'money' },
-          { v: e.collections, s: 'int' },
-          { v: e.rates.collection, s: 'rate' },
-          { f: `ROUND(F${r}*G${r},2)`, v: p.collectionPay, s: 'money' },
-          { v: e.collected, s: 'int' },
-          { f: `MAX(0,I${r}-F${r})`, v: p.extras, s: 'int' },
-          { v: e.rates.extraParcel, s: 'rate' },
-          { f: `ROUND(J${r}*K${r},2)`, v: p.extraPay, s: 'money' },
-          { f: `E${r}+H${r}+L${r}`, v: p.total, s: 'moneyBold' },
-        ],
-      });
+      const c = {
+        date: { v: X.serial(e.date), s: 'date' },
+        day: { v: fmt(e.date, { weekday: 'short' }), s: 'text' },
+        route: { v: e.route ? routeCell(e.route) : '', s: 'center' },
+        delivered: { v: e.delivered, s: 'int' },
+        dRate: { v: e.rates.delivery, s: 'rate' },
+        dPay: { f: `ROUND(${L.delivered}${r}*${L.dRate}${r},2)`, v: p.deliveryPay, s: 'money' },
+        coll: { v: e.collections, s: 'int' },
+        cRate: { v: e.rates.collection, s: 'rate' },
+        cPay: { f: `ROUND(${L.coll}${r}*${L.cRate}${r},2)`, v: p.collectionPay, s: 'money' },
+        collected: { v: e.collected, s: 'int' },
+        extras: { f: `MAX(0,${L.collected}${r}-${L.coll}${r})`, v: p.extras, s: 'int' },
+        xRate: { v: e.rates.extraParcel, s: 'rate' },
+        xPay: { f: `ROUND(${L.extras}${r}*${L.xRate}${r},2)`, v: p.extraPay, s: 'money' },
+        total: { f: `${L.dPay}${r}+${L.cPay}${r}+${L.xPay}${r}`, v: p.total, s: 'moneyBold' },
+      };
+      rows.push({ h: 19, cells: COLS.map(([k]) => c[k]) });
     });
     const last = first + list.length - 1;
-    const sum = (col, v, s) => ({ f: `SUM(${col}${first}:${col}${last})`, v, s });
-    rows.push({
-      h: 24,
-      cells: [
-        { v: 'Total', s: 'totLabel' },
-        { v: plural(T.days, 'shift'), s: 'totLabel' },
-        sum('C', T.delivered, 'totInt'),
-        { s: 'totBlank' },
-        sum('E', T.deliveryPay, 'totMoney'),
-        sum('F', T.collections, 'totInt'),
-        { s: 'totBlank' },
-        sum('H', T.collectionPay, 'totMoney'),
-        sum('I', T.collected, 'totInt'),
-        sum('J', T.extras, 'totInt'),
-        { s: 'totBlank' },
-        sum('L', T.extraPay, 'totMoney'),
-        sum('M', T.total, 'totMoney'),
-      ],
-    });
+    const sum = (k, v, s) => ({ f: `SUM(${L[k]}${first}:${L[k]}${last})`, v, s });
+    const tot = {
+      date: { v: 'Total', s: 'totLabel' },
+      day: { v: plural(T.days, 'shift'), s: 'totLabel' },
+      delivered: sum('delivered', T.delivered, 'totInt'),
+      dPay: sum('dPay', T.deliveryPay, 'totMoney'),
+      coll: sum('coll', T.collections, 'totInt'),
+      cPay: sum('cPay', T.collectionPay, 'totMoney'),
+      collected: sum('collected', T.collected, 'totInt'),
+      extras: sum('extras', T.extras, 'totInt'),
+      xPay: sum('xPay', T.extraPay, 'totMoney'),
+      total: sum('total', T.total, 'totMoney'),
+    };
+    rows.push({ h: 24, cells: COLS.map(([k]) => tot[k] || { s: 'totBlank' }) });
     rows.push({ h: 8, cells: [] });
     const noteRow = rows.length + 1;
     rows.push({
@@ -870,13 +932,39 @@
       ],
     });
 
+    const byRoute = new Map();
+    for (const e of list) {
+      if (!e.route) continue;
+      if (!byRoute.has(e.route)) byRoute.set(e.route, []);
+      byRoute.get(e.route).push(e);
+    }
+    if (byRoute.size) {
+      srows.push({ h: 14, cells: [] });
+      srows.push({ h: 34, cells: ['Route', 'Shifts', 'Delivered', 'Collections', 'Collected', 'Earnings'].map(v => ({ v, s: 'header' })) });
+      const routeKeys = [...byRoute.keys()].sort((a, b) => a.localeCompare(b, 'en-GB', { numeric: true }));
+      for (const r of routeKeys) {
+        const w = totals(byRoute.get(r));
+        srows.push({
+          h: 19,
+          cells: [
+            { v: `Route ${r}`, s: 'text' },
+            { v: w.days, s: 'int' },
+            { v: w.delivered, s: 'int' },
+            { v: w.collections, s: 'int' },
+            { v: w.collected, s: 'int' },
+            { v: w.total, s: 'moneyBold' },
+          ],
+        });
+      }
+    }
+
     return X.build(
       [
         {
           name: 'Daily Log',
-          cols: [12, 7, 11, 8, 12, 12, 8, 12, 11, 10, 8, 13, 13],
+          cols: COLS.map(c => c[2]),
           rows,
-          merges: ['A1:M1', 'A2:M2', `A${noteRow}:M${noteRow}`],
+          merges: [`A1:${lastCol}1`, `A2:${lastCol}2`, `A${noteRow}:${lastCol}${noteRow}`],
           freeze: 4,
           landscape: true,
           printTitles: '$4:$4',
@@ -893,7 +981,8 @@
       return;
     }
     const blob = reportWorkbook(from, to);
-    const name = `DPD-earnings_${fmtUK(from).replace(/\//g, '-')}_to_${fmtUK(to).replace(/\//g, '-')}.xlsx`;
+    const drvTag = state.settings.driverId.trim().replace(/[^A-Za-z0-9]+/g, '');
+    const name = `DPD-earnings_${drvTag ? drvTag + '_' : ''}${fmtUK(from).replace(/\//g, '-')}_to_${fmtUK(to).replace(/\//g, '-')}.xlsx`;
     if (mode === 'download') {
       download(blob, name);
       toast('Excel file downloaded');
@@ -920,8 +1009,9 @@
       const inp = $(`#rate-${k}`);
       if (document.activeElement !== inp) inp.value = rateText(state.rates[k]);
     }
-    $('#set-name').value = state.settings.name;
-    $('#set-driver').value = state.settings.driverId;
+    if (document.activeElement !== $('#set-name')) $('#set-name').value = state.settings.name;
+    if (document.activeElement !== $('#set-driver')) $('#set-driver').value = state.settings.driverId;
+    renderRouteList();
     const ps = state.settings.periodStart;
     $('#set-period').value = ps || '';
     $('#periodLabel').textContent = ps ? fmtDMY(ps) : 'Not set';
@@ -947,12 +1037,13 @@
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
   });
 
-  [['#set-name', 'name'], ['#set-driver', 'driverId']].forEach(([sel, key]) => {
+  [['#set-name', 'name', 'Name saved'], ['#set-driver', 'driverId', 'Driver number saved']].forEach(([sel, key, msg]) => {
     const inp = $(sel);
     inp.addEventListener('change', () => {
-      state.settings[key] = inp.value.trim().slice(0, 60);
+      state.settings[key] = inp.value.trim().slice(0, 40);
+      inp.value = state.settings[key];
       persist();
-      toast('Saved');
+      toast(state.settings[key] ? msg : 'Cleared');
     });
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
   });
@@ -1028,6 +1119,96 @@
     render.settings();
     toast('All shifts deleted');
   });
+
+  /* ================= ROUTES ================= */
+  // Adds a route to Settings (if new) and returns its clean number, or '' if nothing valid was typed.
+  function addRoute(typed) {
+    const route = cleanRoute(typed);
+    if (!route) {
+      toast('Type a route number');
+      return '';
+    }
+    if (state.settings.routes.includes(route)) {
+      toast(`Route ${route} is already saved`);
+      return route;
+    }
+    state.settings.routes.push(route);
+    persist();
+    toast(`Route ${route} added`);
+    return route;
+  }
+
+  function renderRouteList() {
+    const routes = state.settings.routes;
+    $('#routeList').innerHTML =
+      routes
+        .map(
+          r => `<div class="row"><span class="row-icon tint-orange"><svg class="ico" viewBox="0 0 24 24"><path d="M3 16.5v-10A1.5 1.5 0 0 1 4.5 5h8A1.5 1.5 0 0 1 14 6.5v10"/><path d="M14 9h3.6a1.5 1.5 0 0 1 1.2.6l1.9 2.6a1.5 1.5 0 0 1 .3.9v2.4a1 1 0 0 1-1 1h-1"/><path d="M9.2 16.5h5.6"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg></span><span class="row-title">Route ${escHTML(r)}</span><button class="icon-btn" data-remove-route="${escHTML(r)}" aria-label="Remove route ${escHTML(r)}"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button></div>`
+        )
+        .join('') +
+      `<div class="row add-row"><span class="row-icon tint-fill"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></span><input class="text-input left" id="newRoute" placeholder="${routes.length ? 'Add another route' : 'Add a route number'}" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" aria-label="New route number"><button class="chip-btn" id="addRouteBtn">Add</button></div>`;
+  }
+
+  function addRouteFromSettings() {
+    const inp = $('#newRoute');
+    if (!cleanRoute(inp.value)) {
+      shake(inp.closest('.row'));
+      return toast('Type a route number');
+    }
+    addRoute(inp.value);
+    renderRouteList();
+    $('#newRoute').focus();
+  }
+
+  $('#routeList').addEventListener('click', async e => {
+    if (e.target.closest('#addRouteBtn')) return addRouteFromSettings();
+    const rm = e.target.closest('[data-remove-route]');
+    if (!rm) return;
+    const r = rm.dataset.removeRoute;
+    const ok = await confirmSheet({
+      title: `Remove route ${r}?`,
+      message: 'Shifts you’ve already logged on this route keep it.',
+      confirm: 'Remove',
+      destructive: true,
+    });
+    if (!ok) return;
+    state.settings.routes = state.settings.routes.filter(x => x !== r);
+    if (state.settings.lastRoute === r) state.settings.lastRoute = '';
+    persist();
+    renderRouteList();
+    toast(`Route ${r} removed`);
+  });
+  $('#routeList').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'newRoute') {
+      e.preventDefault();
+      addRouteFromSettings();
+    }
+  });
+
+  // Small sheet with one text box. Resolves to the text, or null if cancelled.
+  function promptSheet({ title, message = '', placeholder = '', confirm = 'Add' }) {
+    return new Promise(resolve => {
+      const inp = $('#promptInput');
+      $('#promptTitle').textContent = title;
+      $('#promptMsg').textContent = message;
+      inp.value = '';
+      inp.placeholder = placeholder;
+      const ok = $('#promptOk');
+      const cancel = $('#promptCancel');
+      ok.textContent = confirm;
+      const done = v => {
+        ok.onclick = cancel.onclick = inp.onkeydown = null;
+        inp.blur();
+        closeModal('#promptModal');
+        resolve(v);
+      };
+      ok.onclick = () => done(inp.value);
+      cancel.onclick = () => done(null);
+      inp.onkeydown = e => { if (e.key === 'Enter') done(inp.value); };
+      openModal('#promptModal');
+      inp.focus(); // inside the tap, so iOS shows the keyboard
+    });
+  }
 
   /* ================= Boot ================= */
   document.addEventListener('visibilitychange', () => {

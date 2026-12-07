@@ -133,6 +133,7 @@
     header: { font: 3, fill: 2, align: A_HEAD },
     date: { fmt: 164, border: 1, align: A_LEFT },
     text: { border: 1, align: A_VCENTER },
+    center: { border: 1, align: A_CENTER },
     int: { fmt: 3, border: 1, align: A_CENTER },
     rate: { fmt: 166, font: 4, border: 1, align: A_CENTER },
     money: { fmt: 165, border: 1, align: A_VCENTER },

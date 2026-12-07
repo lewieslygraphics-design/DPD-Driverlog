@@ -1,5 +1,5 @@
 /* DPD Log service worker — works offline, updates in the background. */
-const CACHE = 'dpd-log-v3';
+const CACHE = 'dpd-log-v4';
 const ASSETS = [
   './',
   './index.html',

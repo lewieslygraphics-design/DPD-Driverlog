@@ -362,11 +362,84 @@ main {
   box-shadow: 0 0 10px var(--green);
 }
 
-.fields { display: grid; gap: 10px; margin-top: 14px; }
+.fields { display: grid; gap: 8px; margin-top: 12px; }
+
+/* Date + "Logged" status on one line */
+.pill-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.pill-row .status-pill { margin: 0; }
+
+/* Route picker */
+.route-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  transition: box-shadow 0.25s;
+}
+.route-card .field-label { flex: none; }
+.route-card.need {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1.5px rgba(255, 159, 10, 0.85),
+    0 0 30px -6px rgba(255, 159, 10, 0.55);
+}
+.route-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 3px 2px;
+  scrollbar-width: none;
+}
+.route-chips::-webkit-scrollbar { display: none; }
+.route-chips > :first-child { margin-left: auto; }
+.rchip {
+  flex: none;
+  height: 38px;
+  min-width: 52px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: var(--fill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.2);
+  font-family: var(--font-round);
+  font-size: 17px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  transition: transform 0.2s var(--ease-spring), background 0.2s;
+}
+.rchip:active { transform: scale(0.93); }
+.rchip.active {
+  color: #fff;
+  background: var(--accent-grad);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 8px 18px -8px rgba(240, 20, 70, 0.85);
+}
+.rchip.add { min-width: 38px; padding: 0 9px; color: var(--text-2); }
+.rchip.add.wide { padding: 0 14px 0 10px; color: var(--text); font-family: var(--font); font-size: 15px; }
+.rchip .ico { width: 20px; height: 20px; stroke-width: 2.3; }
+
+.route-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  vertical-align: 2px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #ffc067;
+  background: rgba(255, 159, 10, 0.16);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 159, 10, 0.35);
+}
 .field-card {
   display: grid;
-  gap: 4px;
-  padding: 14px 14px 10px;
+  gap: 2px;
+  padding: 12px 14px 8px;
   transition: box-shadow 0.25s, transform 0.25s var(--ease-out);
 }
 .field-card:focus-within {
@@ -443,7 +516,7 @@ main {
   position: relative;
   width: 100%;
   height: 58px;
-  margin-top: 18px;
+  margin-top: 14px;
   border: 0;
   border-radius: 20px;
   display: flex;
@@ -638,6 +711,24 @@ label.row:active { background: rgba(255, 255, 255, 0.06); }
 .row-icon { width: 34px; height: 34px; border-radius: 10px; }
 .row-icon .ico { width: 19px; height: 19px; }
 
+.icon-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 69, 58, 0.14);
+  color: var(--danger);
+}
+.icon-btn .ico { width: 18px; height: 18px; stroke-width: 2.4; }
+.icon-btn:active { transform: scale(0.9); }
+.text-input.left { text-align: left; }
+.row-icon.tint-fill { background: var(--fill-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2); }
+.row .chip-btn { flex: none; }
+.chip-btn:disabled { opacity: 0.35; }
+
 .money-input {
   display: inline-flex;
   align-items: baseline;
@@ -824,6 +915,25 @@ body.typing .tabbar {
 }
 .modal-backdrop.open .modal { transform: none; opacity: 1; }
 .modal.small { padding: 24px 20px 18px; }
+.modal-backdrop.top { place-items: start center; padding-top: calc(var(--safe-t) + 56px); }
+.prompt-input {
+  display: block;
+  width: 100%;
+  height: 54px;
+  margin-top: 16px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  text-align: center;
+  font-family: var(--font-round);
+  font-size: 24px;
+  font-weight: 650;
+  color: var(--text);
+  caret-color: var(--accent);
+}
+.prompt-input:focus { outline: none; box-shadow: inset 0 0 0 1.5px rgba(255, 55, 95, 0.75); }
+.prompt-input::placeholder { color: var(--text-3); font-weight: 500; }
 .modal-glow {
   position: absolute;
   z-index: -1;
