@@ -10,8 +10,8 @@ A personal iPhone web app for logging DPD shifts, seeing what each day earned, a
 - **Settings**: your driver number (saved until you change it, printed on every export), your routes, pay rates, an optional pay-period start date (adds “This/Last pay period” export shortcuts), and backup/restore.
 
 Earnings = parcels delivered × delivery rate (weekday £1.20, weekend £1.40)
-+ collections × £1.20 (covers the first parcel at each collection)
-+ extra parcels × 5p, where extra parcels = parcels collected − collections.
++ collections × £1.20
++ parcels collected × 5p (every parcel entered under “Parcels collected” counts; nothing is subtracted).
 
 These are the default rates; change them in Settings if they ever change.
 Each shift stores the rates it was saved with, so changing rates later doesn't rewrite past pay.

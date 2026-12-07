@@ -65,21 +65,20 @@
   /*
    * Pay for one shift:
    *   delivered parcels × delivery rate (weekday or weekend, fixed when saved)
-   * + collections × collection rate (covers the first parcel at each collection)
-   * + extra parcels × extra-parcel rate, where extras = parcels collected − collections
+   * + collections × collection rate
+   * + parcels collected × collected-parcel rate (5p each, every parcel entered counts)
    */
   function pay(e) {
     const r = e.rates;
-    const extras = Math.max(0, e.collected - e.collections);
     const deliveryPay = round2(e.delivered * r.delivery);
     const collectionPay = round2(e.collections * r.collection);
-    const extraPay = round2(extras * r.extraParcel);
-    return { extras, deliveryPay, collectionPay, extraPay, total: round2(deliveryPay + collectionPay + extraPay) };
+    const extraPay = round2(e.collected * r.extraParcel);
+    return { deliveryPay, collectionPay, extraPay, total: round2(deliveryPay + collectionPay + extraPay) };
   }
 
   function totals(list) {
     const t = {
-      days: list.length, delivered: 0, deliveredWeekday: 0, deliveredWeekend: 0, collections: 0, collected: 0, extras: 0,
+      days: list.length, delivered: 0, deliveredWeekday: 0, deliveredWeekend: 0, collections: 0, collected: 0,
       deliveryPay: 0, deliveryPayWeekday: 0, deliveryPayWeekend: 0, collectionPay: 0, extraPay: 0, total: 0,
     };
     for (const e of list) {
@@ -89,7 +88,6 @@
       t[we ? 'deliveredWeekend' : 'deliveredWeekday'] += e.delivered;
       t.collections += e.collections;
       t.collected += e.collected;
-      t.extras += p.extras;
       t.deliveryPay += p.deliveryPay;
       t[we ? 'deliveryPayWeekend' : 'deliveryPayWeekday'] += p.deliveryPay;
       t.collectionPay += p.collectionPay;
@@ -384,7 +382,7 @@
     const er = effectiveRates(logDate);
     $('#hint-delivered').textContent = `Total drops · ${shortRate(er.delivery)} each (${isWeekend(logDate) ? 'weekend' : 'weekday'})`;
     $('#hint-collections').textContent = `Collection stops · ${shortRate(er.collection)} each`;
-    $('#hint-collected').textContent = `All parcels picked up · extras ${shortRate(er.extraParcel)}`;
+    $('#hint-collected').textContent = `All parcels picked up · ${shortRate(er.extraParcel)} each`;
     if (!e && (!logRoute || !state.settings.routes.includes(logRoute))) logRoute = defaultRoute();
     renderRouteChips();
   };
@@ -522,7 +520,7 @@
     $('#earnRows').innerHTML = [
       [isWeekend(e.date) ? 'Deliveries · weekend' : 'Deliveries · weekday', `${plural(e.delivered, 'parcel')} × ${gbpRate.format(r.delivery)}`, p.deliveryPay],
       ['Collections', `${plural(e.collections, 'collection')} × ${gbpRate.format(r.collection)}`, p.collectionPay],
-      ['Extra parcels', `${plural(p.extras, 'extra')} (${intFmt.format(e.collected)} collected) × ${shortRate(r.extraParcel)}`, p.extraPay],
+      ['Parcels collected', `${plural(e.collected, 'parcel')} × ${shortRate(r.extraParcel)}`, p.extraPay],
     ]
       .map(
         ([label, calc, amt]) =>
@@ -785,7 +783,7 @@
       ['Weekday deliveries', intFmt.format(t.deliveredWeekday), t.deliveryPayWeekday],
       ['Weekend deliveries', intFmt.format(t.deliveredWeekend), t.deliveryPayWeekend],
       ['Collections', intFmt.format(t.collections), t.collectionPay],
-      ['Extra parcels', intFmt.format(t.extras), t.extraPay],
+      ['Parcels collected', intFmt.format(t.collected), t.extraPay],
     ]
       .map(([k, n, v]) => `<div class="sum-row"><span class="k">${k}</span><span class="n">${n}</span><span class="v">${money(v)}</span></div>`)
       .join('');
@@ -828,7 +826,7 @@
       ['date', 'Date', 12], ['day', 'Day', 7], ['route', 'Route', 9],
       ['delivered', 'Parcels delivered', 11], ['dRate', 'Rate', 8], ['dPay', 'Delivery pay', 12],
       ['coll', 'Collections', 12], ['cRate', 'Rate', 8], ['cPay', 'Collection pay', 12],
-      ['collected', 'Parcels collected', 11], ['extras', 'Extra parcels', 10], ['xRate', 'Rate', 8], ['xPay', 'Extra parcel pay', 13],
+      ['collected', 'Parcels collected', 11], ['xRate', 'Rate', 8], ['xPay', 'Collected parcel pay', 13],
       ['total', 'Day total', 13],
     ];
     const NC = COLS.length;
@@ -855,9 +853,8 @@
         cRate: { v: e.rates.collection, s: 'rate' },
         cPay: { f: `ROUND(${L.coll}${r}*${L.cRate}${r},2)`, v: p.collectionPay, s: 'money' },
         collected: { v: e.collected, s: 'int' },
-        extras: { f: `MAX(0,${L.collected}${r}-${L.coll}${r})`, v: p.extras, s: 'int' },
         xRate: { v: e.rates.extraParcel, s: 'rate' },
-        xPay: { f: `ROUND(${L.extras}${r}*${L.xRate}${r},2)`, v: p.extraPay, s: 'money' },
+        xPay: { f: `ROUND(${L.collected}${r}*${L.xRate}${r},2)`, v: p.extraPay, s: 'money' },
         total: { f: `${L.dPay}${r}+${L.cPay}${r}+${L.xPay}${r}`, v: p.total, s: 'moneyBold' },
       };
       rows.push({ h: 19, cells: COLS.map(([k]) => c[k]) });
@@ -872,7 +869,6 @@
       coll: sum('coll', T.collections, 'totInt'),
       cPay: sum('cPay', T.collectionPay, 'totMoney'),
       collected: sum('collected', T.collected, 'totInt'),
-      extras: sum('extras', T.extras, 'totInt'),
       xPay: sum('xPay', T.extraPay, 'totMoney'),
       total: sum('total', T.total, 'totMoney'),
     };
@@ -881,7 +877,7 @@
     const noteRow = rows.length + 1;
     rows.push({
       h: 20,
-      cells: [{ v: 'Saturday and Sunday deliveries use the weekend rate. Each collection’s rate covers its first parcel; extra parcels = parcels collected − collections.', s: 'subtitle' }],
+      cells: [{ v: 'Saturday and Sunday deliveries use the weekend rate. Every parcel collected is paid at the collected-parcel rate.', s: 'subtitle' }],
     });
 
     /* ----- Sheet 2: Summary ----- */
@@ -896,12 +892,11 @@
     kv('Parcels delivered (weekend)', T.deliveredWeekend, 'valueInt');
     kv('Collections completed', T.collections, 'valueInt');
     kv('Parcels collected', T.collected, 'valueInt');
-    kv('Extra parcels', T.extras, 'valueInt');
     srows.push({ h: 8, cells: [] });
     kv('Weekday delivery pay', T.deliveryPayWeekday, 'valueMoney');
     kv('Weekend delivery pay', T.deliveryPayWeekend, 'valueMoney');
     kv('Collection pay', T.collectionPay, 'valueMoney');
-    kv('Extra parcel pay', T.extraPay, 'valueMoney');
+    kv('Collected parcel pay', T.extraPay, 'valueMoney');
     srows.push({ h: 26, cells: [{ v: 'Total earnings', s: 'bigLabel' }, { v: T.total, s: 'bigMoney' }] });
     srows.push({ h: 14, cells: [] });
     srows.push({ h: 34, cells: ['Week commencing', 'Shifts', 'Delivered', 'Collections', 'Collected', 'Earnings'].map(v => ({ v, s: 'header' })) });
