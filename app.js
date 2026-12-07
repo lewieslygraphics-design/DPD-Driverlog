@@ -1,0 +1,979 @@
+/* DPD Log — personal shift & earnings tracker */
+(() => {
+  'use strict';
+
+  const STORE_KEY = 'dpdlog.v1';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  /* ================= Dates (local, YYYY-MM-DD) ================= */
+  const pad = n => String(n).padStart(2, '0');
+  const toISO = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fromISO = s => {
+    const [y, m, d] = s.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const isISO = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(fromISO(s));
+  const todayISO = () => toISO(new Date());
+  const addDays = (iso, n) => {
+    const d = fromISO(iso);
+    d.setDate(d.getDate() + n);
+    return toISO(d);
+  };
+  const diffDays = (a, b) => Math.round((fromISO(b) - fromISO(a)) / 864e5);
+  const mondayOf = iso => addDays(iso, -((fromISO(iso).getDay() + 6) % 7));
+  const fmt = (iso, o) => fromISO(iso).toLocaleDateString('en-GB', o);
+  const fmtLong = iso => fmt(iso, { weekday: 'long', day: 'numeric', month: 'long' });
+  const fmtShort = iso => fmt(iso, { weekday: 'short', day: 'numeric', month: 'short' });
+  const fmtDM = iso => fmt(iso, { day: 'numeric', month: 'short' });
+  const fmtDMY = iso => fmt(iso, { day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtUK = iso => fmt(iso, { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const relDay = iso => {
+    const t = todayISO();
+    if (iso === t) return 'Today';
+    if (iso === addDays(t, -1)) return 'Yesterday';
+    return fmtShort(iso);
+  };
+  // Finishing after midnight? Before 4am the app assumes you're logging yesterday's shift.
+  const defaultShiftDate = () => (new Date().getHours() < 4 ? addDays(todayISO(), -1) : todayISO());
+
+  /* ================= Money ================= */
+  const gbp = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
+  const gbpRate = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  const intFmt = new Intl.NumberFormat('en-GB');
+  const money = n => gbp.format(n);
+  const round2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  const num = v => {
+    const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.').replace(/[^\d.]/g, ''));
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+  const whole = v => Math.max(0, Math.min(99999, Math.round(num(v))));
+  const plural = (n, one, many = one + 's') => `${intFmt.format(n)} ${n === 1 ? one : many}`;
+
+  function pay(e) {
+    const r = e.rates;
+    const deliveryPay = round2(e.delivered * r.delivery);
+    const collectionPay = round2(e.collections * r.collection);
+    const collectedPay = round2(e.collected * r.collected);
+    return { deliveryPay, collectionPay, collectedPay, total: round2(deliveryPay + collectionPay + collectedPay) };
+  }
+
+  function totals(list) {
+    const t = { days: list.length, delivered: 0, collections: 0, collected: 0, deliveryPay: 0, collectionPay: 0, collectedPay: 0, total: 0 };
+    for (const e of list) {
+      const p = pay(e);
+      t.delivered += e.delivered;
+      t.collections += e.collections;
+      t.collected += e.collected;
+      t.deliveryPay += p.deliveryPay;
+      t.collectionPay += p.collectionPay;
+      t.collectedPay += p.collectedPay;
+      t.total += p.total;
+    }
+    for (const k of ['deliveryPay', 'collectionPay', 'collectedPay', 'total']) t[k] = round2(t[k]);
+    return t;
+  }
+
+  /* ================= State ================= */
+  const blank = () => ({
+    version: 1,
+    rates: { delivery: 0, collection: 0, collected: 0 },
+    settings: { name: '', driverId: '', periodStart: '' },
+    entries: {},
+  });
+
+  function normalise(d) {
+    const s = blank();
+    if (!d || typeof d !== 'object') return s;
+    for (const k of Object.keys(s.rates)) s.rates[k] = num(d.rates?.[k]);
+    for (const k of Object.keys(s.settings)) if (typeof d.settings?.[k] === 'string') s.settings[k] = d.settings[k];
+    if (s.settings.periodStart && !isISO(s.settings.periodStart)) s.settings.periodStart = '';
+    for (const [iso, e] of Object.entries(d.entries || {})) {
+      if (!isISO(iso) || !e || typeof e !== 'object') continue;
+      s.entries[iso] = {
+        date: iso,
+        delivered: whole(e.delivered),
+        collections: whole(e.collections),
+        collected: whole(e.collected),
+        rates: { delivery: num(e.rates?.delivery), collection: num(e.rates?.collection), collected: num(e.rates?.collected) },
+        savedAt: typeof e.savedAt === 'string' ? e.savedAt : null,
+      };
+    }
+    return s;
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) return normalise(JSON.parse(raw));
+    } catch (_) { /* fall through */ }
+    return blank();
+  }
+
+  let state = load();
+
+  function persist() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      return true;
+    } catch (_) {
+      toast('Couldn’t save — storage is full or blocked');
+      return false;
+    }
+  }
+
+  const sortedDates = () => Object.keys(state.entries).sort();
+  const entriesIn = (from, to) => sortedDates().filter(d => d >= from && d <= to).map(d => state.entries[d]);
+  const ratesSet = () => state.rates.delivery > 0 || state.rates.collection > 0 || state.rates.collected > 0;
+
+  /* ================= UI helpers ================= */
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+  }
+
+  function shake(el) {
+    el.classList.remove('shake');
+    void el.offsetWidth;
+    el.classList.add('shake');
+  }
+
+  function openModal(sel) {
+    const m = $(sel);
+    clearTimeout(m._hideTimer);
+    m.hidden = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => m.classList.add('open')));
+  }
+
+  function closeModal(sel) {
+    const m = $(sel);
+    m.classList.remove('open');
+    clearTimeout(m._hideTimer);
+    m._hideTimer = setTimeout(() => (m.hidden = true), 320);
+  }
+
+  function confirmSheet({ title, message, confirm = 'OK', destructive = false }) {
+    return new Promise(resolve => {
+      $('#confirmTitle').textContent = title;
+      $('#confirmMsg').textContent = message;
+      const ok = $('#confirmOk');
+      const cancel = $('#confirmCancel');
+      ok.textContent = confirm;
+      ok.classList.toggle('danger', destructive);
+      const done = v => {
+        ok.onclick = cancel.onclick = null;
+        closeModal('#confirmModal');
+        resolve(v);
+      };
+      ok.onclick = () => done(true);
+      cancel.onclick = () => done(false);
+      openModal('#confirmModal');
+    });
+  }
+
+  function countUp(el, target) {
+    if (reduceMotion.matches) {
+      el.textContent = money(target);
+      return;
+    }
+    const start = performance.now();
+    const dur = 1200;
+    const frame = now => {
+      const t = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - t, 4);
+      el.textContent = money(t === 1 ? target : target * eased);
+      if (t < 1) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  // Tapping an invisible date input on desktop browsers doesn't always open the picker.
+  $$('.date-overlay').forEach(inp =>
+    inp.addEventListener('click', () => {
+      try { inp.showPicker && inp.showPicker(); } catch (_) { /* iOS opens it natively */ }
+    })
+  );
+
+  async function shareOrDownload(blob, filename, title) {
+    const file = new File([blob], filename, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title });
+        return 'shared';
+      } catch (err) {
+        if (err && err.name === 'AbortError') return 'cancelled';
+        // fall through to download
+      }
+    }
+    download(blob, filename);
+    return 'downloaded';
+  }
+
+  function download(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  /* ================= Navigation ================= */
+  const TABS = ['log', 'history', 'export', 'settings'];
+  let currentTab = 'log';
+  const render = {};
+
+  function go(tab) {
+    if (!TABS.includes(tab)) return;
+    const changed = tab !== currentTab;
+    currentTab = tab;
+    $$('.view').forEach(v => {
+      const on = v.id === `view-${tab}`;
+      v.hidden = !on;
+      if (on && changed && !reduceMotion.matches) {
+        v.classList.remove('enter');
+        void v.offsetWidth;
+        v.classList.add('enter');
+      }
+    });
+    $$('.tab').forEach((b, i) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+      if (on) moveIndicator(i, changed);
+    });
+    $('#topbarTitle').textContent = $(`#view-${tab}`).dataset.title;
+    if (changed) window.scrollTo(0, 0);
+    onScroll();
+    render[tab]();
+  }
+
+  function moveIndicator(i, animate) {
+    const ind = $('.tab-indicator');
+    ind.style.setProperty('--i', i);
+    if (animate && !reduceMotion.matches) {
+      ind.classList.remove('squish');
+      void ind.offsetWidth;
+      ind.classList.add('squish');
+    }
+  }
+
+  function onScroll() {
+    $('#topbar').classList.toggle('scrolled', window.scrollY > 36);
+  }
+  addEventListener('scroll', onScroll, { passive: true });
+
+  $$('.tab').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-goto]');
+    if (g) go(g.dataset.goto);
+  });
+
+  // Slide the tab bar away while the keyboard is up.
+  document.addEventListener('focusin', e => {
+    if (e.target.matches('input:not([type=date]):not([type=file])')) document.body.classList.add('typing');
+  });
+  document.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (!document.activeElement || !document.activeElement.matches('input:not([type=date]):not([type=file])'))
+        document.body.classList.remove('typing');
+    }, 60);
+  });
+
+  /* ================= LOG ================= */
+  const FIELDS = ['delivered', 'collections', 'collected'];
+  let logDate = defaultShiftDate();
+
+  function loadLogInputs() {
+    const e = state.entries[logDate];
+    for (const f of FIELDS) $(`#in-${f}`).value = e ? String(e[f]) : '';
+  }
+
+  render.log = function renderLog() {
+    const t = todayISO();
+    const di = $('#logDate');
+    di.max = t;
+    di.value = logDate;
+    $('#logEyebrow').textContent = fmtLong(logDate);
+    $('#logTitle').textContent = logDate === t ? 'Today’s shift' : logDate === addDays(t, -1) ? 'Yesterday’s shift' : 'Past shift';
+    $('#logDateLabel').textContent = relDay(logDate);
+    const e = state.entries[logDate];
+    $('#entryStatus').hidden = !e;
+    if (e) $('#entryStatusText').textContent = `Logged · ${money(pay(e).total)}`;
+    $('#saveBtnLabel').textContent = e ? 'Update shift' : 'Save shift';
+    $('#deleteBtn').hidden = !e;
+    $('#ratesBanner').hidden = ratesSet();
+  };
+
+  function setLogDate(iso) {
+    if (!isISO(iso)) return;
+    logDate = iso > todayISO() ? todayISO() : iso;
+    loadLogInputs();
+    render.log();
+  }
+
+  $('#logDate').addEventListener('change', e => setLogDate(e.target.value || defaultShiftDate()));
+
+  FIELDS.forEach(f => {
+    const inp = $(`#in-${f}`);
+    inp.addEventListener('input', () => {
+      const clean = inp.value.replace(/\D/g, '').slice(0, 5);
+      if (clean !== inp.value) inp.value = clean;
+    });
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        const next = FIELDS[FIELDS.indexOf(f) + 1];
+        if (next) $(`#in-${next}`).focus();
+        else { inp.blur(); saveShift(); }
+      }
+    });
+  });
+
+  $$('.step').forEach(btn => {
+    const field = btn.closest('.field-card').dataset.field;
+    const inp = $(`#in-${field}`);
+    const delta = Number(btn.dataset.step);
+    let holdT, repT;
+    const bump = () => {
+      const v = Math.max(0, Math.min(99999, whole(inp.value) + delta));
+      inp.value = String(v);
+      inp.classList.remove('bump');
+      void inp.offsetWidth;
+      inp.classList.add('bump');
+    };
+    const stop = () => {
+      clearTimeout(holdT);
+      clearInterval(repT);
+    };
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      bump();
+      holdT = setTimeout(() => (repT = setInterval(bump, 65)), 420);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => btn.addEventListener(t, stop));
+    btn.addEventListener('click', e => { if (e.detail === 0) bump(); }); // keyboard
+    btn.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  function saveShift() {
+    const vals = {};
+    for (const f of FIELDS) vals[f] = whole($(`#in-${f}`).value);
+    if (!vals.delivered && !vals.collections && !vals.collected) {
+      shake($('#saveBtn'));
+      toast('Enter your numbers first');
+      return;
+    }
+    const existed = !!state.entries[logDate];
+    state.entries[logDate] = {
+      date: logDate,
+      ...vals,
+      rates: { ...state.rates },
+      savedAt: new Date().toISOString(),
+    };
+    if (!persist()) return;
+    document.activeElement && document.activeElement.blur();
+    loadLogInputs();
+    render.log();
+    showEarnings(state.entries[logDate], existed);
+  }
+  $('#saveBtn').addEventListener('click', saveShift);
+
+  $('#deleteBtn').addEventListener('click', async () => {
+    if (!state.entries[logDate]) return;
+    const ok = await confirmSheet({
+      title: 'Delete this shift?',
+      message: `${fmtLong(logDate)} will be removed from your log.`,
+      confirm: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    delete state.entries[logDate];
+    persist();
+    loadLogInputs();
+    render.log();
+    toast('Shift deleted');
+  });
+
+  /* ---------- Earnings pop-up ---------- */
+  let earnTimer;
+  function showEarnings(e, updated) {
+    const p = pay(e);
+    const r = e.rates;
+    $('#earnEyebrow').textContent = (updated ? 'Updated · ' : '') + fmtLong(e.date);
+    $('#earnHeading').textContent = e.date === todayISO() ? 'You made today' : 'You made';
+    $('#earnRows').innerHTML = [
+      ['Deliveries', e.delivered, 'parcel', r.delivery, p.deliveryPay],
+      ['Collections', e.collections, 'collection', r.collection, p.collectionPay],
+      ['Parcels collected', e.collected, 'parcel', r.collected, p.collectedPay],
+    ]
+      .map(
+        ([label, n, unit, rate, amt]) =>
+          `<div class="bd-row"><span class="bd-label">${label}</span><span class="bd-calc">${plural(n, unit)} × ${gbpRate.format(rate)}</span><b class="bd-amt">${money(amt)}</b></div>`
+      )
+      .join('');
+    $('#earnHint').hidden = ratesSet();
+    $('#earnTotal').textContent = money(0);
+    openModal('#earnModal');
+    setTimeout(() => countUp($('#earnTotal'), p.total), 180);
+
+    const bar = $('#earnBar');
+    bar.classList.remove('run');
+    void bar.offsetWidth;
+    bar.classList.add('run');
+    clearTimeout(earnTimer);
+    earnTimer = setTimeout(() => closeModal('#earnModal'), 8000);
+  }
+  const closeEarnings = () => {
+    clearTimeout(earnTimer);
+    closeModal('#earnModal');
+  };
+  $('#earnDone').addEventListener('click', closeEarnings);
+  $('#earnModal').addEventListener('click', e => { if (e.target.id === 'earnModal') closeEarnings(); });
+
+  /* ================= HISTORY ================= */
+  let chartSel = null;
+  let chartDays = [];
+
+  render.history = function renderHistory() {
+    const t = todayISO();
+    const from = addDays(t, -27);
+    const tot = totals(entriesIn(from, t));
+    $('#histHero').textContent = money(tot.total);
+    $('#histHeroSub').textContent = `${fmtDM(from)} – ${fmtDM(t)} · ${plural(tot.days, 'shift')}`;
+
+    const wk = totals(entriesIn(mondayOf(t), t));
+    setTile('week', money(wk.total), `${plural(wk.days, 'shift')} since Monday`);
+    setTile('avg', tot.days ? money(round2(tot.total / tot.days)) : '—', 'per shift, last 4 weeks');
+    setTile('delivered', intFmt.format(tot.delivered), 'parcels, last 4 weeks');
+    setTile('collected', intFmt.format(tot.collected), `from ${plural(tot.collections, 'collection')}`);
+
+    drawChart(from, t);
+    renderHistoryList();
+  };
+
+  function setTile(key, value, sub) {
+    const tile = $(`.tile[data-tile="${key}"]`);
+    $('.tile-value', tile).textContent = value;
+    $('.stat-sub', tile).textContent = sub;
+  }
+
+  function niceScale(max) {
+    if (!(max > 0)) return { top: 100, step: 50 };
+    const raw = max / 3;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const norm = raw / mag;
+    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    return { top: Math.ceil(max / step) * step, step };
+  }
+
+  const compactMoney = v => (v >= 1000 ? `£${+(v / 1000).toFixed(1)}K` : `£${+v.toFixed(1)}`);
+
+  function barPath(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h);
+    return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+  }
+
+  function drawChart(from, to) {
+    const wrap = $('#chart');
+    const W = Math.max(260, Math.floor(wrap.clientWidth || 320));
+    const H = 176;
+    const P = { l: 44, r: 6, t: 14, b: 24 };
+    const n = diffDays(from, to) + 1;
+    chartDays = Array.from({ length: n }, (_, i) => addDays(from, i));
+    const vals = chartDays.map(d => (state.entries[d] ? pay(state.entries[d]).total : null));
+    const max = Math.max(0, ...vals.filter(v => v !== null));
+    const { top, step } = niceScale(max);
+    const pw = W - P.l - P.r;
+    const ph = H - P.t - P.b;
+    const slot = pw / n;
+    const bw = Math.max(3, Math.min(24, slot - 2));
+    const y = v => P.t + ph - (v / top) * ph;
+    const base = P.t + ph;
+    if (chartSel && !chartDays.includes(chartSel)) chartSel = null;
+
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="${chartSel ? 'has-sel' : ''}" aria-hidden="true">`;
+    for (let v = step; v <= top + 1e-9; v += step) {
+      const yy = Math.round(y(v)) + 0.5;
+      s += `<line class="grid" x1="${P.l}" x2="${W - P.r}" y1="${yy}" y2="${yy}"/>`;
+      s += `<text class="tick" x="${P.l - 8}" y="${yy + 4}" text-anchor="end">${compactMoney(v)}</text>`;
+    }
+    s += `<text class="tick" x="${P.l - 8}" y="${base + 4}" text-anchor="end">£0</text>`;
+
+    chartDays.forEach((d, i) => {
+      const cx = P.l + slot * i + slot / 2;
+      const v = vals[i];
+      if (d === chartSel) s += `<line class="cursor" x1="${cx}" x2="${cx}" y1="${P.t}" y2="${base}"/>`;
+      if (v !== null && v > 0) {
+        const yt = y(v);
+        s += `<path class="bar${d === chartSel ? ' sel' : ''}" d="${barPath(cx - bw / 2, yt, bw, Math.max(base - yt, 2), 4)}"/>`;
+      } else if (v !== null) {
+        s += `<rect class="zero" x="${cx - bw / 2}" y="${base - 2}" width="${bw}" height="2" rx="1"/>`;
+      }
+      if (i % 7 === 0 || i === n - 1) {
+        const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
+        const lx = i === 0 ? P.l + slot * i : i === n - 1 ? P.l + slot * (i + 1) : cx;
+        s += `<text class="xlab" x="${lx}" y="${H - 6}" text-anchor="${anchor}">${i === n - 1 ? 'Today' : fmtDM(d)}</text>`;
+      }
+    });
+    s += `<line class="base" x1="${P.l}" x2="${W - P.r}" y1="${base + 0.5}" y2="${base + 0.5}"/>`;
+    chartDays.forEach((d, i) => {
+      s += `<rect class="hit" data-i="${i}" x="${P.l + slot * i}" y="0" width="${slot}" height="${H}"/>`;
+    });
+    s += '</svg>';
+
+    let tip = '';
+    if (chartSel) {
+      const i = chartDays.indexOf(chartSel);
+      const e = state.entries[chartSel];
+      const cx = P.l + slot * i + slot / 2;
+      const half = 80;
+      const left = Math.min(Math.max(cx, half), W - half);
+      tip = e
+        ? `<div class="tip" style="left:${left}px"><span class="muted-line">${fmtShort(chartSel)}</span><b>${money(pay(e).total)}</b>${intFmt.format(e.delivered)} delivered<br>${plural(e.collections, 'collection')} · ${intFmt.format(e.collected)} collected</div>`
+        : `<div class="tip" style="left:${left}px"><span class="muted-line">${fmtShort(chartSel)}</span><b>No shift</b>Nothing logged</div>`;
+    }
+    wrap.innerHTML = s + tip;
+    wrap._geom = { from, to };
+  }
+
+  function selectChartIndex(i) {
+    if (i < 0 || i >= chartDays.length) return;
+    const d = chartDays[i];
+    if (d === chartSel) return;
+    chartSel = d;
+    const g = $('#chart')._geom;
+    drawChart(g.from, g.to);
+  }
+
+  const chartEl = $('#chart');
+  chartEl.addEventListener('pointerdown', e => {
+    const hit = e.target.closest('.hit');
+    if (!hit) return;
+    const d = chartDays[+hit.dataset.i];
+    if (d === chartSel && e.pointerType !== 'mouse') {
+      chartSel = null;
+      const g = chartEl._geom;
+      drawChart(g.from, g.to);
+    } else selectChartIndex(+hit.dataset.i);
+  });
+  chartEl.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    const hit = e.target.closest('.hit');
+    if (hit) selectChartIndex(+hit.dataset.i);
+  });
+  chartEl.addEventListener('pointerleave', e => {
+    if (e.pointerType !== 'mouse' || !chartSel) return;
+    chartSel = null;
+    const g = chartEl._geom;
+    drawChart(g.from, g.to);
+  });
+  chartEl.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const cur = chartSel ? chartDays.indexOf(chartSel) : chartDays.length;
+    selectChartIndex(cur + (e.key === 'ArrowLeft' ? -1 : 1));
+  });
+  let resizeT;
+  addEventListener('resize', () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => currentTab === 'history' && chartEl._geom && drawChart(chartEl._geom.from, chartEl._geom.to), 120);
+  });
+
+  function renderHistoryList() {
+    const box = $('#histList');
+    const dates = sortedDates().reverse();
+    if (!dates.length) {
+      box.innerHTML = `<div class="glass empty"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/></svg><strong>No shifts yet</strong>Log your first shift and it’ll show up here.</div>`;
+      return;
+    }
+    const groups = new Map();
+    for (const d of dates) {
+      const m = mondayOf(d);
+      if (!groups.has(m)) groups.set(m, []);
+      groups.get(m).push(state.entries[d]);
+    }
+    let html = '';
+    for (const [mon, list] of groups) {
+      const t = totals(list);
+      html += `<div class="group"><div class="group-head"><span>Week of ${fmtDMY(mon)}</span><span class="group-total">${money(t.total)}</span></div><div class="list glass">`;
+      html += list
+        .map(e => {
+          const p = pay(e);
+          return `<button class="row shift-row" data-date="${e.date}"><div class="row-main"><div class="row-title">${fmtShort(e.date)}</div><div class="row-sub">${intFmt.format(e.delivered)} delivered · ${intFmt.format(e.collections)} coll. · ${intFmt.format(e.collected)} collected</div></div><span class="amt">${money(p.total)}</span><svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
+        })
+        .join('');
+      html += '</div></div>';
+    }
+    box.innerHTML = html;
+  }
+
+  $('#histList').addEventListener('click', e => {
+    const row = e.target.closest('.shift-row');
+    if (!row) return;
+    setLogDate(row.dataset.date);
+    go('log');
+  });
+
+  /* ================= EXPORT ================= */
+  let range = null;
+
+  function periodRanges() {
+    const a = state.settings.periodStart;
+    if (!isISO(a)) return null;
+    const k = Math.floor(diffDays(a, todayISO()) / 28);
+    const start = addDays(a, 28 * k);
+    return {
+      current: { from: start, to: addDays(start, 27) },
+      last: { from: addDays(start, -28), to: addDays(start, -1) },
+    };
+  }
+
+  function presets() {
+    const t = todayISO();
+    const list = [];
+    const p = periodRanges();
+    if (p) list.push(['This pay period', p.current], ['Last pay period', p.last]);
+    list.push(['Last 4 weeks', { from: addDays(t, -27), to: t }], ['Previous 4 weeks', { from: addDays(t, -55), to: addDays(t, -28) }]);
+    const all = sortedDates();
+    if (all.length) list.push(['Everything', { from: all[0], to: all[all.length - 1] }]);
+    return list;
+  }
+
+  render.export = function renderExport() {
+    if (!range) range = presets()[0][1];
+    const ps = presets();
+    $('#expChips').innerHTML = ps
+      .map(([label, r], i) => {
+        const on = r.from === range.from && r.to === range.to;
+        return `<button class="chip glass${on ? ' active' : ''}" data-preset="${i}">${label}</button>`;
+      })
+      .join('');
+    $('#expChips')._presets = ps;
+
+    $('#expFrom').value = range.from;
+    $('#expTo').value = range.to;
+    $('#expFromLabel').textContent = fmtDMY(range.from);
+    $('#expToLabel').textContent = fmtDMY(range.to);
+    const span = diffDays(range.from, range.to) + 1;
+    const list = entriesIn(range.from, range.to);
+    $('#expSpan').textContent = `${plural(span, 'day')}${span === 28 ? ' (4 weeks)' : ''} · ${plural(list.length, 'shift')} logged`;
+
+    const t = totals(list);
+    $('#expTotal').textContent = money(t.total);
+    $('#expRows').innerHTML = [
+      ['Deliveries', intFmt.format(t.delivered), t.deliveryPay],
+      ['Collections', intFmt.format(t.collections), t.collectionPay],
+      ['Parcels collected', intFmt.format(t.collected), t.collectedPay],
+    ]
+      .map(([k, n, v]) => `<div class="sum-row"><span class="k">${k}</span><span class="n">${n}</span><span class="v">${money(v)}</span></div>`)
+      .join('');
+    const empty = !list.length;
+    $('#expEmpty').hidden = !empty;
+    $('#shareXlsx').disabled = empty;
+    $('#downloadXlsx').disabled = empty;
+  };
+
+  $('#expChips').addEventListener('click', e => {
+    const c = e.target.closest('[data-preset]');
+    if (!c) return;
+    const p = $('#expChips')._presets[+c.dataset.preset];
+    range = { ...p[1] };
+    render.export();
+  });
+
+  $('#expFrom').addEventListener('change', e => {
+    const v = e.target.value;
+    if (!isISO(v)) return render.export();
+    range = { from: v, to: addDays(v, 27) }; // keep a 4-week window by default
+    render.export();
+  });
+  $('#expTo').addEventListener('change', e => {
+    const v = e.target.value;
+    if (!isISO(v)) return render.export();
+    range = v < range.from ? { from: addDays(v, -27), to: v } : { from: range.from, to: v };
+    render.export();
+  });
+
+  function reportWorkbook(from, to) {
+    const X = window.XLSXLite;
+    const list = entriesIn(from, to);
+    const T = totals(list);
+    const who = [state.settings.name.trim(), state.settings.driverId.trim() && `ID ${state.settings.driverId.trim()}`].filter(Boolean).join('  ·  ');
+    const sub = `${who ? who + '  ·  ' : ''}Period ${fmtUK(from)} – ${fmtUK(to)}  ·  Generated ${fmtUK(todayISO())}`;
+
+    /* ----- Sheet 1: Daily Log ----- */
+    const head = ['Date', 'Day', 'Parcels delivered', 'Rate', 'Delivery pay', 'Collections', 'Rate', 'Collection pay', 'Parcels collected', 'Rate', 'Collected pay', 'Day total'];
+    const rows = [];
+    rows.push({ h: 32, cells: [{ v: 'DPD Earnings Report', s: 'title' }, ...Array(11).fill({ s: 'title' })] });
+    rows.push({ h: 22, cells: [{ v: sub, s: 'subtitle' }] });
+    rows.push({ h: 8, cells: [] });
+    rows.push({ h: 34, cells: head.map(v => ({ v, s: 'header' })) });
+    const first = 5;
+    list.forEach((e, i) => {
+      const r = first + i;
+      const p = pay(e);
+      rows.push({
+        h: 19,
+        cells: [
+          { v: X.serial(e.date), s: 'date' },
+          { v: fmt(e.date, { weekday: 'short' }), s: 'text' },
+          { v: e.delivered, s: 'int' },
+          { v: e.rates.delivery, s: 'rate' },
+          { f: `ROUND(C${r}*D${r},2)`, v: p.deliveryPay, s: 'money' },
+          { v: e.collections, s: 'int' },
+          { v: e.rates.collection, s: 'rate' },
+          { f: `ROUND(F${r}*G${r},2)`, v: p.collectionPay, s: 'money' },
+          { v: e.collected, s: 'int' },
+          { v: e.rates.collected, s: 'rate' },
+          { f: `ROUND(I${r}*J${r},2)`, v: p.collectedPay, s: 'money' },
+          { f: `E${r}+H${r}+K${r}`, v: p.total, s: 'moneyBold' },
+        ],
+      });
+    });
+    const last = first + list.length - 1;
+    const sum = (col, v, s) => ({ f: `SUM(${col}${first}:${col}${last})`, v, s });
+    rows.push({
+      h: 24,
+      cells: [
+        { v: 'Total', s: 'totLabel' },
+        { v: plural(T.days, 'shift'), s: 'totLabel' },
+        sum('C', T.delivered, 'totInt'),
+        { s: 'totBlank' },
+        sum('E', T.deliveryPay, 'totMoney'),
+        sum('F', T.collections, 'totInt'),
+        { s: 'totBlank' },
+        sum('H', T.collectionPay, 'totMoney'),
+        sum('I', T.collected, 'totInt'),
+        { s: 'totBlank' },
+        sum('K', T.collectedPay, 'totMoney'),
+        sum('L', T.total, 'totMoney'),
+      ],
+    });
+
+    /* ----- Sheet 2: Summary ----- */
+    const srows = [];
+    srows.push({ h: 32, cells: [{ v: 'Earnings Summary', s: 'title' }, ...Array(5).fill({ s: 'title' })] });
+    srows.push({ h: 22, cells: [{ v: sub, s: 'subtitle' }] });
+    srows.push({ h: 8, cells: [] });
+    const kv = (k, v, s = 'value') => srows.push({ h: 20, cells: [{ v: k, s: 'label' }, { v, s }] });
+    kv('Period', `${fmtUK(from)} – ${fmtUK(to)}`);
+    kv('Shifts worked', T.days, 'valueInt');
+    kv('Parcels delivered', T.delivered, 'valueInt');
+    kv('Collections completed', T.collections, 'valueInt');
+    kv('Parcels collected', T.collected, 'valueInt');
+    srows.push({ h: 8, cells: [] });
+    kv('Delivery pay', T.deliveryPay, 'valueMoney');
+    kv('Collection pay', T.collectionPay, 'valueMoney');
+    kv('Collected parcel pay', T.collectedPay, 'valueMoney');
+    srows.push({ h: 26, cells: [{ v: 'Total earnings', s: 'bigLabel' }, { v: T.total, s: 'bigMoney' }] });
+    srows.push({ h: 14, cells: [] });
+    srows.push({ h: 34, cells: ['Week commencing', 'Shifts', 'Delivered', 'Collections', 'Collected', 'Earnings'].map(v => ({ v, s: 'header' })) });
+    const weeks = new Map();
+    for (const e of list) {
+      const m = mondayOf(e.date);
+      if (!weeks.has(m)) weeks.set(m, []);
+      weeks.get(m).push(e);
+    }
+    const wFirst = srows.length + 1;
+    for (const [mon, wl] of weeks) {
+      const w = totals(wl);
+      srows.push({
+        h: 19,
+        cells: [
+          { v: X.serial(mon), s: 'date' },
+          { v: w.days, s: 'int' },
+          { v: w.delivered, s: 'int' },
+          { v: w.collections, s: 'int' },
+          { v: w.collected, s: 'int' },
+          { v: w.total, s: 'moneyBold' },
+        ],
+      });
+    }
+    const wLast = srows.length;
+    const wsum = (col, v, s) => ({ f: `SUM(${col}${wFirst}:${col}${wLast})`, v, s });
+    srows.push({
+      h: 24,
+      cells: [
+        { v: 'Total', s: 'totLabel' },
+        wsum('B', T.days, 'totInt'),
+        wsum('C', T.delivered, 'totInt'),
+        wsum('D', T.collections, 'totInt'),
+        wsum('E', T.collected, 'totInt'),
+        wsum('F', T.total, 'totMoney'),
+      ],
+    });
+
+    return X.build(
+      [
+        { name: 'Daily Log', cols: [12, 7, 11, 9, 12, 12, 9, 13, 11, 9, 13, 13], rows, merges: ['A1:L1', 'A2:L2'], freeze: 4, landscape: true, printTitles: '$4:$4' },
+        { name: 'Summary', cols: [24, 14, 12, 12, 12, 14], rows: srows, merges: ['A1:F1', 'A2:F2'] },
+      ],
+      { title: `DPD Earnings ${fmtUK(from)} – ${fmtUK(to)}`, author: state.settings.name.trim() || 'DPD Log' }
+    );
+  }
+
+  async function exportRange(from, to, mode) {
+    if (!entriesIn(from, to).length) {
+      toast('No shifts in those dates');
+      return;
+    }
+    const blob = reportWorkbook(from, to);
+    const name = `DPD-earnings_${fmtUK(from).replace(/\//g, '-')}_to_${fmtUK(to).replace(/\//g, '-')}.xlsx`;
+    if (mode === 'download') {
+      download(blob, name);
+      toast('Excel file downloaded');
+      return;
+    }
+    const res = await shareOrDownload(blob, name, 'DPD earnings');
+    if (res === 'downloaded') toast('Excel file downloaded');
+  }
+
+  $('#shareXlsx').addEventListener('click', () => exportRange(range.from, range.to, 'share'));
+  $('#downloadXlsx').addEventListener('click', () => exportRange(range.from, range.to, 'download'));
+
+  /* ================= SETTINGS ================= */
+  const RATE_KEYS = ['delivery', 'collection', 'collected'];
+  const rateText = r => {
+    if (!r) return '';
+    const s = String(+r.toFixed(3));
+    const dec = (s.split('.')[1] || '').length;
+    return dec <= 2 ? r.toFixed(2) : s;
+  };
+
+  render.settings = function renderSettings() {
+    for (const k of RATE_KEYS) {
+      const inp = $(`#rate-${k}`);
+      if (document.activeElement !== inp) inp.value = rateText(state.rates[k]);
+    }
+    $('#set-name').value = state.settings.name;
+    $('#set-driver').value = state.settings.driverId;
+    const ps = state.settings.periodStart;
+    $('#set-period').value = ps || '';
+    $('#periodLabel').textContent = ps ? fmtDMY(ps) : 'Not set';
+    $('#clearPeriod').hidden = !ps;
+    const n = sortedDates().length;
+    $('#dataNote').textContent = `${plural(n, 'shift')} stored on this phone only. Keep DPD Log on your Home Screen and make a backup now and then.`;
+  };
+
+  RATE_KEYS.forEach(k => {
+    const inp = $(`#rate-${k}`);
+    inp.addEventListener('input', () => {
+      let v = inp.value.replace(',', '.').replace(/[^\d.]/g, '');
+      const i = v.indexOf('.');
+      if (i !== -1) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, '').slice(0, 3);
+      if (v !== inp.value) inp.value = v;
+    });
+    inp.addEventListener('change', () => {
+      state.rates[k] = Math.round(num(inp.value) * 1000) / 1000;
+      persist();
+      inp.value = rateText(state.rates[k]);
+      toast('Rates saved');
+    });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+  });
+
+  [['#set-name', 'name'], ['#set-driver', 'driverId']].forEach(([sel, key]) => {
+    const inp = $(sel);
+    inp.addEventListener('change', () => {
+      state.settings[key] = inp.value.trim().slice(0, 60);
+      persist();
+      toast('Saved');
+    });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+  });
+
+  $('#set-period').addEventListener('change', e => {
+    const v = e.target.value;
+    state.settings.periodStart = isISO(v) ? v : '';
+    persist();
+    range = null;
+    render.settings();
+    toast(state.settings.periodStart ? 'Pay period saved' : 'Pay period cleared');
+  });
+  $('#clearPeriod').addEventListener('click', () => {
+    state.settings.periodStart = '';
+    persist();
+    range = null;
+    render.settings();
+    toast('Pay period cleared');
+  });
+
+  $('#exportAll').addEventListener('click', () => {
+    const all = sortedDates();
+    if (!all.length) return toast('No shifts logged yet');
+    exportRange(all[0], all[all.length - 1], 'share');
+  });
+
+  $('#backupBtn').addEventListener('click', async () => {
+    const blob = new Blob([JSON.stringify({ app: 'dpd-log', exportedAt: new Date().toISOString(), ...state }, null, 2)], { type: 'application/json' });
+    const res = await shareOrDownload(blob, `dpd-log-backup-${todayISO()}.json`, 'DPD Log backup');
+    if (res === 'downloaded') toast('Backup downloaded');
+  });
+
+  $('#restoreBtn').addEventListener('click', () => $('#restoreInput').click());
+  $('#restoreInput').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    let data;
+    try {
+      data = normalise(JSON.parse(await file.text()));
+    } catch (_) {
+      toast('That file isn’t a DPD Log backup');
+      return;
+    }
+    const n = Object.keys(data.entries).length;
+    const ok = await confirmSheet({
+      title: 'Restore backup?',
+      message: `This replaces what’s on this phone with the backup (${plural(n, 'shift')}, plus its rates and settings).`,
+      confirm: 'Restore',
+    });
+    if (!ok) return;
+    state = data;
+    persist();
+    range = null;
+    loadLogInputs();
+    render.settings();
+    toast(`Restored ${plural(n, 'shift')}`);
+  });
+
+  $('#wipeBtn').addEventListener('click', async () => {
+    const n = sortedDates().length;
+    if (!n) return toast('Nothing to delete');
+    const ok = await confirmSheet({
+      title: 'Delete all shifts?',
+      message: `All ${plural(n, 'shift')} will be removed from this phone. Your rates and settings stay. Consider a backup first.`,
+      confirm: 'Delete all',
+      destructive: true,
+    });
+    if (!ok) return;
+    state.entries = {};
+    persist();
+    loadLogInputs();
+    render.settings();
+    toast('All shifts deleted');
+  });
+
+  /* ================= Boot ================= */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') render[currentTab]();
+  });
+
+  loadLogInputs();
+  go('log');
+
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+
+  // test hook (harmless in production)
+  window.__dpdlog = { get state() { return state; }, reportWorkbook, pay, totals };
+})();

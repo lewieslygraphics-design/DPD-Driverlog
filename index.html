@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07060b">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DPD Log">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <title>DPD Log</title>
+</head>
+<body>
+  <!-- Living background -->
+  <div class="bg" aria-hidden="true">
+    <span class="blob b1"></span>
+    <span class="blob b2"></span>
+    <span class="blob b3"></span>
+    <span class="gridlines"></span>
+  </div>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-title" id="topbarTitle">Log</div>
+  </header>
+
+  <main id="app">
+    <!-- ================= LOG ================= -->
+    <section class="view" id="view-log" data-title="Log" aria-label="Log a shift">
+      <div class="title-row">
+        <div>
+          <p class="eyebrow" id="logEyebrow"></p>
+          <h1 class="large-title" id="logTitle">Today’s shift</h1>
+        </div>
+        <img class="brand-mark" src="icons/icon.svg" alt="" width="44" height="44">
+      </div>
+
+      <label class="date-pill glass">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+        <span id="logDateLabel">Today</span>
+        <svg class="ico chev-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg>
+        <input type="date" id="logDate" class="date-overlay" aria-label="Shift date">
+      </label>
+
+      <div class="banner glass" id="ratesBanner" hidden>
+        <div class="banner-text">
+          <strong>Add your pay rates</strong>
+          <span>So the app can work out what each shift earns.</span>
+        </div>
+        <button class="chip-btn" data-goto="settings">Set rates</button>
+      </div>
+
+      <div class="status-pill" id="entryStatus" hidden>
+        <span class="dot"></span><span id="entryStatusText">Logged</span>
+      </div>
+
+      <div class="fields">
+        <div class="field-card glass" data-field="delivered">
+          <div class="field-head">
+            <span class="field-icon tint-red">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/></svg>
+            </span>
+            <div>
+              <div class="field-label">Parcels delivered</div>
+              <div class="field-hint">Total drops today</div>
+            </div>
+          </div>
+          <div class="stepper">
+            <button class="step" data-step="-1" aria-label="One fewer delivered"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+            <input class="num" id="in-delivered" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off" aria-label="Parcels delivered">
+            <button class="step" data-step="1" aria-label="One more delivered"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+          </div>
+        </div>
+
+        <div class="field-card glass" data-field="collections">
+          <div class="field-head">
+            <span class="field-icon tint-violet">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+            </span>
+            <div>
+              <div class="field-label">Collections completed</div>
+              <div class="field-hint">Collection stops done</div>
+            </div>
+          </div>
+          <div class="stepper">
+            <button class="step" data-step="-1" aria-label="One fewer collection"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+            <input class="num" id="in-collections" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off" aria-label="Collections completed">
+            <button class="step" data-step="1" aria-label="One more collection"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+          </div>
+        </div>
+
+        <div class="field-card glass" data-field="collected">
+          <div class="field-head">
+            <span class="field-icon tint-blue">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M4 13.5h4l1.6 2.5h4.8l1.6-2.5h4"/><path d="M4 13.5V18a2.5 2.5 0 0 0 2.5 2.5h11A2.5 2.5 0 0 0 20 18v-4.5"/><path d="M12 3.5v8.5M8.5 8.5L12 12l3.5-3.5"/></svg>
+            </span>
+            <div>
+              <div class="field-label">Parcels collected</div>
+              <div class="field-hint">Total parcels picked up</div>
+            </div>
+          </div>
+          <div class="stepper">
+            <button class="step" data-step="-1" aria-label="One fewer parcel collected"><svg class="ico" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+            <input class="num" id="in-collected" inputmode="numeric" pattern="[0-9]*" placeholder="0" autocomplete="off" aria-label="Parcels collected">
+            <button class="step" data-step="1" aria-label="One more parcel collected"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <button class="btn-primary" id="saveBtn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        <span id="saveBtnLabel">Save shift</span>
+      </button>
+      <button class="btn-text danger" id="deleteBtn" hidden>Delete this shift</button>
+    </section>
+
+    <!-- ================= HISTORY ================= -->
+    <section class="view" id="view-history" data-title="History" aria-label="History" hidden>
+      <p class="eyebrow">Last 4 weeks</p>
+      <h1 class="large-title">History</h1>
+
+      <div class="glass hero-card">
+        <div class="stat-label">Earned in the last 4 weeks</div>
+        <div class="hero" id="histHero">£0.00</div>
+        <div class="stat-sub" id="histHeroSub"></div>
+      </div>
+
+      <div class="tiles">
+        <div class="glass tile" data-tile="week"><div class="stat-label">This week</div><div class="tile-value"></div><div class="stat-sub"></div></div>
+        <div class="glass tile" data-tile="avg"><div class="stat-label">Average shift</div><div class="tile-value"></div><div class="stat-sub"></div></div>
+        <div class="glass tile" data-tile="delivered"><div class="stat-label">Delivered</div><div class="tile-value"></div><div class="stat-sub"></div></div>
+        <div class="glass tile" data-tile="collected"><div class="stat-label">Collected</div><div class="tile-value"></div><div class="stat-sub"></div></div>
+      </div>
+
+      <div class="glass chart-card">
+        <div class="card-title">Daily earnings</div>
+        <div class="stat-sub">Last 28 days · tap a bar for details</div>
+        <div class="chart" id="chart" tabindex="0" aria-label="Daily earnings chart. Use left and right arrow keys to read each day."></div>
+      </div>
+
+      <h2 class="section-title">All shifts</h2>
+      <div id="histList"></div>
+    </section>
+
+    <!-- ================= EXPORT ================= -->
+    <section class="view" id="view-export" data-title="Export" aria-label="Export" hidden>
+      <p class="eyebrow">Send to DPD</p>
+      <h1 class="large-title">Export</h1>
+
+      <div class="chips" id="expChips"></div>
+
+      <div class="list glass">
+        <label class="row">
+          <span class="row-title">From</span>
+          <span class="row-value" id="expFromLabel"></span>
+          <svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          <input type="date" id="expFrom" class="date-overlay" aria-label="From date">
+        </label>
+        <label class="row">
+          <span class="row-title">To</span>
+          <span class="row-value" id="expToLabel"></span>
+          <svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          <input type="date" id="expTo" class="date-overlay" aria-label="To date">
+        </label>
+      </div>
+      <p class="footnote" id="expSpan"></p>
+
+      <div class="glass hero-card">
+        <div class="stat-label">Earnings for these dates</div>
+        <div class="hero" id="expTotal">£0.00</div>
+        <div class="sum-rows" id="expRows"></div>
+      </div>
+
+      <p class="footnote warn" id="expEmpty" hidden>No shifts logged between these dates.</p>
+
+      <button class="btn-primary" id="shareXlsx">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 8L12 3.5 16.5 8"/><path d="M5 12.5V18a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18v-5.5"/></svg>
+        <span>Share Excel file</span>
+      </button>
+      <button class="btn-secondary glass" id="downloadXlsx">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10L12 14.5 16.5 10"/><path d="M4.5 19.5h15"/></svg>
+        <span>Download .xlsx</span>
+      </button>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section class="view" id="view-settings" data-title="Settings" aria-label="Settings" hidden>
+      <p class="eyebrow">DPD Log</p>
+      <h1 class="large-title">Settings</h1>
+
+      <h2 class="section-title">Pay rates</h2>
+      <div class="list glass">
+        <label class="row">
+          <span class="row-icon tint-red"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/></svg></span>
+          <span class="row-title">Per parcel delivered</span>
+          <span class="money-input"><span>£</span><input id="rate-delivery" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
+        </label>
+        <label class="row">
+          <span class="row-icon tint-violet"><svg class="ico" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg></span>
+          <span class="row-title">Per collection</span>
+          <span class="money-input"><span>£</span><input id="rate-collection" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
+        </label>
+        <label class="row">
+          <span class="row-icon tint-blue"><svg class="ico" viewBox="0 0 24 24"><path d="M4 13.5h4l1.6 2.5h4.8l1.6-2.5h4"/><path d="M4 13.5V18a2.5 2.5 0 0 0 2.5 2.5h11A2.5 2.5 0 0 0 20 18v-4.5"/><path d="M12 3.5v8.5M8.5 8.5L12 12l3.5-3.5"/></svg></span>
+          <span class="row-title">Per parcel collected</span>
+          <span class="money-input"><span>£</span><input id="rate-collected" inputmode="decimal" placeholder="0.00" autocomplete="off"></span>
+        </label>
+      </div>
+      <p class="footnote">Each shift keeps the rates it was saved with, so changing them won’t alter past days. To re-price a past day, open it from History and tap Update.</p>
+
+      <h2 class="section-title">Pay period</h2>
+      <div class="list glass">
+        <label class="row">
+          <span class="row-title">4-week period starts</span>
+          <span class="row-value" id="periodLabel">Not set</span>
+          <svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          <input type="date" id="set-period" class="date-overlay" aria-label="Pay period start date">
+        </label>
+      </div>
+      <p class="footnote">Optional. Pick the first day of any pay period and Export will offer “This pay period” and “Last pay period”. <button class="link" id="clearPeriod" hidden>Clear</button></p>
+
+      <h2 class="section-title">On your report</h2>
+      <div class="list glass">
+        <label class="row">
+          <span class="row-title">Name</span>
+          <input class="text-input" id="set-name" placeholder="Optional" autocomplete="name" enterkeyhint="done">
+        </label>
+        <label class="row">
+          <span class="row-title">Driver / route ID</span>
+          <input class="text-input" id="set-driver" placeholder="Optional" autocomplete="off" enterkeyhint="done">
+        </label>
+      </div>
+
+      <h2 class="section-title">Your data</h2>
+      <div class="list glass">
+        <button class="row" id="exportAll">
+          <span class="row-icon tint-green"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M4 9.5h16M4 15h16M10 4v16"/></svg></span>
+          <span class="row-title">Export every shift to Excel</span>
+          <svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button class="row" id="backupBtn">
+          <span class="row-icon tint-blue"><svg class="ico" viewBox="0 0 24 24"><path d="M7 18.5a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5 3.75 3.75 0 0 1-.5 7.5z"/><path d="M12 16.5v-6M9.5 13L12 10.5 14.5 13"/></svg></span>
+          <span class="row-title">Back up data</span>
+          <svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button class="row" id="restoreBtn">
+          <span class="row-icon tint-violet"><svg class="ico" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/></svg></span>
+          <span class="row-title">Restore from backup</span>
+          <svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button class="row danger" id="wipeBtn">
+          <span class="row-icon tint-red"><svg class="ico" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.5h5.4a1.5 1.5 0 0 0 1.5-1.5L17 7"/></svg></span>
+          <span class="row-title">Delete all shifts</span>
+        </button>
+      </div>
+      <input type="file" id="restoreInput" accept=".json,application/json" class="visually-hidden" tabindex="-1">
+      <p class="footnote" id="dataNote">Everything is stored on this phone only. Keep DPD Log on your Home Screen and make a backup now and then.</p>
+      <p class="footnote center muted">DPD Log · v1.0</p>
+    </section>
+  </main>
+
+  <!-- ================= TAB BAR ================= -->
+  <nav class="tabbar glass" id="tabbar" role="tablist" aria-label="Sections">
+    <span class="tab-indicator" aria-hidden="true"></span>
+    <button class="tab active" data-tab="log" role="tab" aria-selected="true">
+      <svg class="ico" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="5.5"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>Log</span>
+    </button>
+    <button class="tab" data-tab="history" role="tab" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M5.5 19.5v-6M10 19.5V8.5M14.5 19.5v-9M19 19.5v-15"/></svg>
+      <span>History</span>
+    </button>
+    <button class="tab" data-tab="export" role="tab" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 8L12 3.5 16.5 8"/><path d="M5 12.5V18a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18v-5.5"/></svg>
+      <span>Export</span>
+    </button>
+    <button class="tab" data-tab="settings" role="tab" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M4 7.5h9M18 7.5h2M4 16.5h3M11 16.5h9"/><circle cx="15.5" cy="7.5" r="2.5"/><circle cx="8.5" cy="16.5" r="2.5"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <!-- ================= EARNINGS POP-UP ================= -->
+  <div class="modal-backdrop" id="earnModal" hidden>
+    <div class="modal glass" role="dialog" aria-modal="true" aria-labelledby="earnHeading">
+      <div class="modal-glow" aria-hidden="true"></div>
+      <p class="eyebrow center" id="earnEyebrow"></p>
+      <h2 class="modal-heading" id="earnHeading">You made</h2>
+      <div class="hero hero-xl" id="earnTotal" aria-live="polite">£0.00</div>
+      <div class="breakdown" id="earnRows"></div>
+      <p class="footnote center" id="earnHint" hidden>Add your pay rates in Settings to see real earnings.</p>
+      <button class="btn-primary" id="earnDone">Nice one</button>
+      <div class="autoclose"><span id="earnBar"></span></div>
+    </div>
+  </div>
+
+  <!-- ================= CONFIRM ================= -->
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal glass small" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h2 class="modal-heading" id="confirmTitle"></h2>
+      <p class="modal-msg" id="confirmMsg"></p>
+      <div class="modal-actions">
+        <button class="btn-secondary glass" id="confirmCancel">Cancel</button>
+        <button class="btn-primary" id="confirmOk">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="xlsx-lite.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
