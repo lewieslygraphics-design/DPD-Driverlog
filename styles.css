@@ -362,7 +362,7 @@ main {
   box-shadow: 0 0 10px var(--green);
 }
 
-.fields { display: grid; gap: 8px; margin-top: 12px; }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; }
 
 /* Date + "Logged" status on one line */
 .pill-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
@@ -372,8 +372,8 @@ main {
 .route-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 8px 8px 14px;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
   transition: box-shadow 0.25s;
 }
 .route-card .field-label { flex: none; }
@@ -391,14 +391,21 @@ main {
   overflow-x: auto;
   padding: 3px 2px;
   scrollbar-width: none;
+  /* fade the edges only when there are more routes than fit */
+  --fl: #000;
+  --fr: #000;
+  -webkit-mask-image: linear-gradient(90deg, var(--fl), #000 18px, #000 calc(100% - 18px), var(--fr));
+  mask-image: linear-gradient(90deg, var(--fl), #000 18px, #000 calc(100% - 18px), var(--fr));
 }
+.route-chips.fade-l { --fl: transparent; }
+.route-chips.fade-r { --fr: transparent; }
 .route-chips::-webkit-scrollbar { display: none; }
 .route-chips > :first-child { margin-left: auto; }
 .rchip {
   flex: none;
   height: 38px;
-  min-width: 52px;
-  padding: 0 14px;
+  min-width: 48px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   display: inline-flex;

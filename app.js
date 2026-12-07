@@ -352,6 +352,13 @@
     $('#routeCard').classList.remove('need');
     const active = box.querySelector('.active');
     if (active && active.offsetLeft + active.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = active.offsetLeft - 8;
+    updateChipFades();
+  }
+
+  function updateChipFades() {
+    const b = $('#routeChips');
+    b.classList.toggle('fade-l', b.scrollLeft > 2);
+    b.classList.toggle('fade-r', b.scrollLeft + b.clientWidth < b.scrollWidth - 2);
   }
 
   function loadLogInputs() {
@@ -464,6 +471,7 @@
   }
   $('#saveBtn').addEventListener('click', saveShift);
 
+  $('#routeChips').addEventListener('scroll', updateChipFades, { passive: true });
   $('#routeChips').addEventListener('click', async e => {
     const chip = e.target.closest('[data-route]');
     if (chip) {
