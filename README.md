@@ -31,4 +31,4 @@ Data is stored on the phone (browser `localStorage`). Nothing is sent anywhere. 
 | `app.js` | App logic |
 | `xlsx-lite.js` | Built-in Excel writer (no outside libraries) |
 | `sw.js` | Offline support. Bump `CACHE` when you change files so phones pick up the update. |
-| `manifest.webmanifest`, `icons/` | Home Screen icon and name |
+| `manifest.webmanifest`, `icons/` | Home Screen name and icons (`coin.webp` is the in-app logo; `icon-*.png` are the Home Screen icons) |

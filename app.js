@@ -401,6 +401,14 @@
     toast('Shift deleted');
   });
 
+  // Tap the coin for a spin
+  const brandCoin = $('#brandCoin');
+  brandCoin.addEventListener('click', () => {
+    brandCoin.classList.remove('spin');
+    void brandCoin.offsetWidth;
+    brandCoin.classList.add('spin');
+  });
+
   /* ---------- Earnings pop-up ---------- */
   let earnTimer;
   function showEarnings(e, updated) {

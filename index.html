@@ -11,7 +11,8 @@
   <meta name="apple-mobile-web-app-title" content="DPD Log">
   <meta name="format-detection" content="telephone=no">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="preload" as="image" href="icons/coin.webp">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
   <title>DPD Log</title>
@@ -37,7 +38,7 @@
           <p class="eyebrow" id="logEyebrow"></p>
           <h1 class="large-title" id="logTitle">Today’s shift</h1>
         </div>
-        <img class="brand-mark" src="icons/icon.svg" alt="" width="44" height="44">
+        <button class="brand-coin" id="brandCoin" aria-label="DPD Log"><img src="icons/coin.webp" alt="DPD" width="56" height="56"></button>
       </div>
 
       <label class="date-pill glass">
@@ -289,9 +290,10 @@
   <div class="modal-backdrop" id="earnModal" hidden>
     <div class="modal glass" role="dialog" aria-modal="true" aria-labelledby="earnHeading">
       <div class="modal-glow" aria-hidden="true"></div>
+      <img class="modal-coin" src="icons/coin.webp" alt="" width="96" height="96">
       <p class="eyebrow center" id="earnEyebrow"></p>
       <h2 class="modal-heading" id="earnHeading">You made</h2>
-      <div class="hero hero-xl" id="earnTotal" aria-live="polite">£0.00</div>
+      <div class="hero hero-xl hero-gold" id="earnTotal" aria-live="polite">£0.00</div>
       <div class="breakdown" id="earnRows"></div>
       <p class="footnote center" id="earnHint" hidden>Add your pay rates in Settings to see real earnings.</p>
       <button class="btn-primary" id="earnDone">Nice one</button>

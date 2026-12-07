@@ -1,5 +1,5 @@
 /* DPD Log service worker — works offline, updates in the background. */
-const CACHE = 'dpd-log-v1';
+const CACHE = 'dpd-log-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,7 @@ const ASSETS = [
   './app.js',
   './xlsx-lite.js',
   './manifest.webmanifest',
-  './icons/icon.svg',
+  './icons/coin.webp',
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
