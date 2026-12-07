@@ -18,9 +18,15 @@ Each shift stores the rates it was saved with, so changing rates later doesn't r
 
 ## Install on iPhone
 
-1. Open the GitHub Pages link in **Safari**.
+The app is hosted with GitHub Pages at **https://lewieslygraphics-design.github.io/DPD-Driverlog/**.
+
+One-time setup on GitHub: **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main`, folder `/ (root)` → Save**. The site is live a minute or two later.
+
+1. Open the link above in **Safari**.
 2. Tap **Share → Add to Home Screen**.
 3. Open it from the Home Screen icon. It runs full-screen and works offline.
+
+Updates pushed to `main` appear the next time the app is opened with signal (open it twice if a change doesn't show at once).
 
 ## Your data
 
